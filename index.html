@@ -24,7 +24,7 @@
 </head>
 <body>
   <div class="app">
-    <!-- Desktop sidebar -->
+    <!-- Sidebar on a desktop, slide-out menu on a phone -->
     <aside class="sidebar" id="sidebar">
       <div class="brand">
         <div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></div>
@@ -32,7 +32,8 @@
           <div class="brand-name">Household Finance</div>
           <div class="brand-sub">Command Center</div>
         </div>
-        <button id="theme-toggle-desktop" class="theme-toggle sidebar-theme-toggle" aria-label="Toggle dark mode"></button>
+        <button id="theme-toggle" class="theme-toggle sidebar-theme-toggle" aria-label="Toggle dark mode"></button>
+        <button id="drawer-close" class="topbar-search drawer-close" aria-label="Close menu"><span data-icon="close"></span></button>
       </div>
       <nav class="side-nav" aria-label="Main">
         <button class="side-search" id="search-btn-desktop"><span class="nav-ico" data-icon="search"></span>Search<kbd>/</kbd><kbd id="palette-hint">⌘K</kbd></button>
@@ -56,15 +57,15 @@
       <div class="side-foot" id="side-foot"></div>
     </aside>
 
+    <div class="drawer-scrim" id="drawer-scrim" hidden></div>
+
     <div class="main-col">
       <!-- Mobile top bar -->
       <header class="topbar">
-        <div class="brand-mark small" aria-hidden="true"><span></span><span></span><span></span></div>
+        <button id="menu-btn" class="topbar-search" aria-label="Open menu" aria-controls="sidebar" aria-expanded="false"><span data-icon="menu"></span></button>
         <div class="topbar-title" id="topbar-title">Household Finance</div>
-        <a href="#/summary" class="topbar-search" aria-label="Executive Summary"><span data-icon="compass"></span></a>
         <a href="#/assistant" class="topbar-search" aria-label="Ask the assistant"><span data-icon="ask"></span></a>
         <button id="search-btn-mobile" class="topbar-search" aria-label="Search"><span data-icon="search"></span></button>
-        <button id="theme-toggle-mobile" class="theme-toggle" aria-label="Toggle dark mode"></button>
       </header>
 
       <div id="install-banner-root"></div>

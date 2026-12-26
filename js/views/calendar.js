@@ -271,10 +271,7 @@
           ${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}"${(b.dueDay ? +b.dueDay === i + 1 : suggestedDay === i + 1) ? ' selected' : ''}>${i + 1}</option>`).join('')}
         </select>
       </label>
-      <div class="btn-row">
-        <button class="btn gold" id="dd-save">Save</button>
-        <button class="btn ghost" id="dd-budget">Edit in Budget</button>
-      </div>`);
+      ${UI.sheetFoot('dd-save', 'Save', '<button class="btn ghost" id="dd-budget">Edit in Budget</button>')}`);
     m.el.querySelector('#dd-save').addEventListener('click', () => {
       const v = m.el.querySelector('#dd-day').value;
       b.dueDay = v ? +v : null;
@@ -300,9 +297,9 @@
         </label>
       </div>
       <p class="help" id="rem-status">${
-        !supported ? 'This browser doesn\'t support notifications — upcoming bills still surface in the Dashboard insights and here.'
-        : perm === 'denied' ? 'Notifications are blocked for this app in your browser settings. Upcoming bills still surface in the Dashboard insights.'
-        : 'Reminders are checked when you open the app and fire as a notification where the platform allows it (iOS home-screen apps are restrictive) — the Dashboard insights always show what\'s due regardless. Everything stays on this device.'}</p>
+        !supported ? 'This browser doesn\'t support notifications — upcoming bills still surface on the Dashboard and here.'
+        : perm === 'denied' ? 'Notifications are blocked for this app in your browser settings. Upcoming bills still surface on the Dashboard.'
+        : 'Reminders are checked when you open the app and fire as a notification where the platform allows it (iOS home-screen apps are restrictive) — the Dashboard always shows what\'s due regardless. Everything stays on this device.'}</p>
       <label class="checkline" style="margin-top:10px"><input type="checkbox" id="rem-insights"${r.insightsEnabled ? ' checked' : ''}>
         Also notify me about insights worth a look (price jumps, tight forecast months)</label>`;
   }
@@ -388,11 +385,8 @@
         c.needsExport
           ? '<button class="btn sm" id="close-export">Export CSV now</button>'
           : 'Nothing changed since the last export')}
-      <div class="btn-row">
-        <button class="btn gold" id="close-commit">Close ${S.fmtMonth(ym)}</button>
-        <button class="btn ghost" id="close-cancel">Not yet</button>
-      </div>
-      <p class="help">Closing doesn't lock anything — it records the month as reviewed and files its summary.</p>`);
+      <p class="help">Closing doesn't lock anything — it records the month as reviewed and files its summary.</p>
+      ${UI.sheetFoot('close-commit', 'Close ' + S.fmtMonth(ym), '<button class="btn ghost" id="close-cancel">Not yet</button>')}`);
     m.el.querySelectorAll('[data-goal]').forEach(inp =>
       inp.addEventListener('change', () => {
         const g = goals.find(x => x.id === inp.dataset.goal);

@@ -1,6 +1,6 @@
 # Catching up with Cross-Household-
 
-**Started December 26, 2026 · Status: waves 1 to 3 built, waves 4 and 5 open**
+**Started December 26, 2026 · Status: waves 1 to 3 and the first half of 4 built, the rest open**
 
 This repo mirrors the generic parts of the private `Cross-Household-` app. The
 last change that landed in both was the round-ended donut, **November 11, 2026
@@ -98,9 +98,25 @@ Looked at and left out:
 
 These are choices, not fixes, so each needs a yes before it is built.
 
-- Phone: a slide-out menu, no text under 12px, one layout for every edit sheet.
-- Dashboard: the top three things that need you with snooze, a day-by-day pace
-  chart against last month, and range chips on the trend.
+Built, the phone and the Dashboard:
+
+- A slide-out menu holding every screen, with the light/dark switch. The bottom
+  bar stays.
+- No text under 12px, chart labels included. `scripts/check-a11y.mjs` now fails
+  on smaller text and on a page that scrolls sideways, and it opens the menu
+  and ten edit sheets to measure them.
+- One layout for every edit sheet: the figure first and large, whose and what
+  kind as buttons (a list once a household has more than two people), and Save
+  always on screen.
+- **Needs You** in place of Insights: three things, worst first, each with a
+  30-day snooze. A snooze ends early if the item gets worse or another bill
+  joins it. The Executive Summary and Ask still report a snoozed item, so
+  neither says all is well when it isn't.
+- This month day by day against last month, and 6 months, 12 months, this year
+  or everything on the trend.
+
+Open:
+
 - The newer flat look, tiles that open their working, and a Settings screen
   with color themes, high contrast and reduced motion.
 - Quick Tour steps that link to their section and resume after a reload.

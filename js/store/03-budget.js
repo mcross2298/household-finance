@@ -144,7 +144,7 @@
   /* Rules-based alerts surfaced on the Dashboard: budget overruns, goals outpacing
      surplus, house plan falling behind its target date, and milestones worth
      celebrating. Sorted worst-first, capped so it stays scannable. */
-  function insights() {
+  function allInsights() {
     const out = [];
     const month = thisMonth();
     const budget = budgetTotal();
@@ -152,27 +152,28 @@
     const surplusVal = surplus();
 
     if (surplusVal < 0) {
-      out.push({ tone: 'bad', text: `You're spending ${fmt$(-surplusVal, 0)} more than you earn this month.`, href: '#/budget' });
+      out.push({ key: 'surplus', tone: 'bad', text: `You're spending ${fmt$(-surplusVal, 0)} more than you earn this month.`, href: '#/budget' });
     }
     if (budget > 0 && spentThisMonth > budget) {
-      out.push({ tone: 'bad', text: `You're ${fmt$(spentThisMonth - budget, 0)} over budget for ${fmtMonth(month)}.`, href: `#/transactions?month=${month}` });
+      out.push({ key: 'over:' + month, tone: 'bad', text: `You're ${fmt$(spentThisMonth - budget, 0)} over budget for ${fmtMonth(month)}.`, href: `#/transactions?month=${month}` });
     }
     const committed = data.goals.filter(g => !g.isFrozen).reduce((s, g) => s + (+g.monthly || 0), 0);
     const after = surplusVal - committed;
     if (after < 0) {
-      out.push({ tone: 'warn', text: `Goal contributions exceed your monthly surplus by ${fmt$(-after, 0)}.`, href: '#/goals' });
+      out.push({ key: 'goals-over-surplus', tone: 'warn', text: `Goal contributions exceed your monthly surplus by ${fmt$(-after, 0)}.`, href: '#/goals' });
     }
     const houseGoal = data.goals.find(g => g.isHouse);
     const primaryScenario = data.house.scenarios[0];
     if (houseGoal && primaryScenario) {
       const hs = houseScenario(primaryScenario);
       if (hs.vsTarget === 'BEHIND') {
-        out.push({ tone: 'warn', text: `House Plan (${primaryScenario.label}) is on pace for ${fmtDate(hs.readyBy)}, behind your ${fmtDate(data.house.targetDate)} target.`, href: '#/house' });
+        out.push({ key: 'house-behind', tone: 'warn', text: `House Plan (${primaryScenario.label}) is on pace for ${fmtDate(hs.readyBy)}, behind your ${fmtDate(data.house.targetDate)} target.`, href: '#/house' });
       }
     }
     const txHref = params => '#/transactions?' + new URLSearchParams(params).toString();
     for (const tr of categoryTrends(month).slice(0, 2)) {
       out.push({
+        key: 'trend:' + month + ':' + tr.category,
         tone: 'warn',
         text: `${tr.category} is pacing ${Math.round((tr.ratio - 1) * 100)}% above its 3-month average (${fmt$(tr.projected, 0)} projected vs ${fmt$(tr.avg, 0)} typical).`,
         href: txHref({ month, category: tr.category })
@@ -180,6 +181,7 @@
     }
     for (const c of priceCreeps().slice(0, 2)) {
       out.push({
+        key: 'creep:' + c.merchant + '@' + c.to.toFixed(2),
         tone: 'warn',
         text: `${c.merchant} went up: ${fmt$(c.from, 2)} → ${fmt$(c.to, 2)}/mo.`,
         href: txHref({ q: c.merchant })
@@ -187,6 +189,7 @@
     }
     for (const s of subscriptionNudges().slice(0, 2)) {
       out.push({
+        key: 'sub:' + s.key,
         tone: 'info',
         text: `${s.merchant} has been ${fmt$(s.amount, 2)}/mo for ${s.months}+ months — still worth it?`,
         href: txHref({ q: s.merchant }),
@@ -199,6 +202,7 @@
     // the louder tone accordingly.
     for (const m of recurringSeries().filter(s => s.status === 'missed').slice(0, 2)) {
       out.push({
+        key: 'missed:' + m.key + '@' + m.nextExpected,
         tone: 'info',
         text: `${m.merchant} usually charges around ${fmtDate(m.nextExpected)} — hasn't shown up. Still active?`,
         href: txHref({ q: m.merchant })
@@ -206,6 +210,7 @@
     }
     for (const d of recurringSeries().filter(s => s.status === 'doubled').slice(0, 2)) {
       out.push({
+        key: 'doubled:' + d.key + '@' + d.lastDate,
         tone: 'warn',
         text: `${d.merchant} charged twice close together — ${fmt$(d.lastAmount, 2)} on ${fmtDate(d.lastDate)}. Worth checking for a duplicate.`,
         href: txHref({ q: d.merchant })
@@ -226,6 +231,7 @@
          insight), but the redacted copy drops it to category and amount only. */
       const merchant = prettyMerchant(u.description) || '(no description)';
       out.push({
+        key: 'unusual:' + u.id,
         tone: 'info',
         text: `Unusually large for ${u.category}: ${merchant} at ${fmt$(u.amount, 0)}.`,
         redacted: `Unusually large for ${u.category}: ${fmt$(u.amount, 0)}.`,
@@ -238,6 +244,8 @@
       const overdueBills = sched.filter(i => i.status === 'overdue');
       if (overdueBills.length) {
         out.push({
+          key: 'overdue',
+          covers: overdueBills.map(i => i.id + '@' + i.due),
           tone: 'bad',
           text: `${overdueBills.length} bill${overdueBills.length === 1 ? ' is' : 's are'} past due and not posted (${overdueBills.map(i => i.name).join(', ')}).`,
           href: '#/calendar'
@@ -246,6 +254,8 @@
       const dueSoonBills = sched.filter(i => i.status === 'soon');
       if (dueSoonBills.length) {
         out.push({
+          key: 'due-soon',
+          covers: dueSoonBills.map(i => i.id + '@' + i.due),
           tone: 'warn',
           text: `${dueSoonBills.length} bill${dueSoonBills.length === 1 ? '' : 's'} due this week — ${fmt$(dueSoonBills.reduce((s, i) => s + i.amount, 0), 0)} (${dueSoonBills.slice(0, 3).map(i => i.name).join(', ')}${dueSoonBills.length > 3 ? '…' : ''}).`,
           href: '#/calendar'
@@ -256,9 +266,9 @@
         const firstBad = fc.months.find(m => m.tone === 'bad');
         const firstWarn = fc.months.find(m => m.tone === 'warn');
         if (firstBad) {
-          out.push({ tone: 'warn', text: `Cash-flow forecast goes negative in ${fmtMonth(firstBad.ym)} (${fmt$(firstBad.balance, 0)}).`, href: '#/forecast' });
+          out.push({ key: 'forecast:' + firstBad.ym, tone: 'warn', text: `Cash-flow forecast goes negative in ${fmtMonth(firstBad.ym)} (${fmt$(firstBad.balance, 0)}).`, href: '#/forecast' });
         } else if (firstWarn) {
-          out.push({ tone: 'info', text: `${fmtMonth(firstWarn.ym)} looks tight — projected liquid balance ${fmt$(firstWarn.balance, 0)}.`, href: '#/forecast' });
+          out.push({ key: 'forecast:' + firstWarn.ym, tone: 'info', text: `${fmtMonth(firstWarn.ym)} looks tight — projected liquid balance ${fmt$(firstWarn.balance, 0)}.`, href: '#/forecast' });
         }
         if (!data.snapshots[month]) {
           // A household with at least one prior snapshot has something to
@@ -266,6 +276,7 @@
           // confirming a number the app already estimated.
           const hasEstimates = data.accounts.some(a => estimatedBalance(a.id));
           out.push({
+            key: 'balances:' + month,
             tone: 'info',
             text: hasEstimates
               ? 'Estimates ready for this month’s balances — confirm in one tap.'
@@ -278,6 +289,7 @@
       const last = monthToClose();
       if (last) {
         out.push({
+          key: 'close:' + last,
           tone: 'info',
           text: `${fmtMonth(last)} isn't closed yet — run the five-minute month-end close.`,
           href: '#/calendar?close=' + last
@@ -287,20 +299,56 @@
 
     data.goals.forEach(g => {
       if ((+g.target || 0) > 0 && (+g.saved || 0) >= (+g.target || 0)) {
-        out.push({ tone: 'good', text: `${g.name} is fully funded 🎉`, href: '#/goals' });
+        out.push({ key: 'funded:' + g.id, tone: 'good', text: `${g.name} is fully funded 🎉`, href: '#/goals' });
       }
     });
     (data.members || []).forEach(person => {
       const m = rothMeta(person);
       if (m.limit > 0 && m.remaining === 0) {
-        out.push({ tone: 'good', text: `Roth IRA — ${person} is maxed for ${data.invest.rothYear} 🎉`, href: '#/invest' });
+        out.push({ key: 'roth:' + person + ':' + data.invest.rothYear, tone: 'good', text: `Roth IRA — ${person} is maxed for ${data.invest.rothYear} 🎉`, href: '#/invest' });
       }
     });
 
     const order = { bad: 0, warn: 1, good: 2, info: 3 };
     out.sort((a, b) => order[a.tone] - order[b.tone]);
-    return out.slice(0, 8);
+    return out;
   }
+  function insights() { return allInsights().slice(0, 8); }
+
+  /* ---------- the Dashboard's Needs you: three at a time, with snooze ---------- */
+
+  /* A snooze belongs to what an item is about (its `key`), never its text,
+     which carries amounts that change. It ends early if the item gets worse,
+     or if a bill it wasn't snoozed for joins (`covers`). Only this list hides
+     a snoozed item: the Executive Summary and Ask still report it. */
+  const TONE_RANK = { good: 0, info: 1, warn: 2, bad: 3 };
+  const SNOOZE_DAYS = 30;
+  function isSnoozed(item) {
+    const s = (data.snoozed || {})[item.key];
+    return !!s && s.until > todayIso() && TONE_RANK[item.tone] <= TONE_RANK[s.tone] &&
+      (item.covers || []).every(c => (s.covers || []).includes(c));
+  }
+  function snoozeInsight(key) {
+    const item = allInsights().find(i => i.key === key);
+    if (!item) return false;
+    const map = data.snoozed = data.snoozed || {};
+    for (const k of Object.keys(map)) if (!(map[k].until > todayIso())) delete map[k];
+    map[key] = { until: addDays(todayIso(), SNOOZE_DAYS), tone: item.tone, covers: item.covers || [] };
+    save();
+    return true;
+  }
+  function wakeInsight(key) {
+    if (!(data.snoozed || {})[key]) return;
+    delete data.snoozed[key];
+    save();
+  }
+  /* Good news asks for nothing, so it is kept apart from the list. */
+  function needsYou() {
+    const all = allInsights(), live = all.filter(i => !isSnoozed(i));
+    const items = live.filter(i => i.tone !== 'good');
+    return { top: items.slice(0, 3), more: items.slice(3), good: live.filter(i => i.tone === 'good'), snoozed: all.filter(isSnoozed) };
+  }
+
 
   /* One current-state snapshot the Dashboard, Executive Summary and Monthly
      Report all read from, instead of each recomputing the same figures three

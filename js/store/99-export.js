@@ -16,7 +16,7 @@
     txInMonth, spendPieces, spendByCategory, spendByWho, spendByDay, monthsWithData,
     goalMeta, houseScenario, rothMeta, hysaProjection,
     paydaysInMonth, paydaysInMonthAll, fundingPaycheck, paycheckAllocations,
-    goalsProgress, insights, householdSnapshot,
+    goalsProgress, insights, needsYou, snoozeInsight, wakeInsight, householdSnapshot,
     saveForecastScenario, deleteForecastScenario,
     parseCSV, exportCSV, csvEscape, spendingIsNegative, statementAmount, handMoneyIn, yearlessDate,
     monthPace, safeToSpend, avgSpendByCategory, categoryTrends, priceCreeps, unusualTx,

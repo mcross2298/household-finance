@@ -1,7 +1,8 @@
 /* Drives the parts of the app that hold it together rather than its money:
    the lock, a screen that fails, restore and undo, a new version arriving,
-   the money boxes, the money screens' own controls, export and print. Each needs a real browser, so none can
-   live in tests.html.
+   the money boxes, the money screens' own controls, the phone menu, the
+   Dashboard's own controls, the edit sheets, export and print. Each needs a
+   real browser, so none can live in tests.html.
 
    Usage: node scripts/check-app-shell.mjs
    CHROMIUM_PATH and PORT work as in scripts/check-start-fresh.mjs. */
@@ -261,6 +262,86 @@ await Promise.all([
     ok('import: and linked to it', await page.evaluate(() => Store.data.transactions.find(t => t.refundOf).refundOf) === 'cur');
   }),
 
+  scene('menu', {}, async page => {
+    await open(page, '#/goals');
+    ok('menu: hidden until asked for', await page.isHidden('#sidebar'));
+    await page.click('#menu-btn');
+    ok('menu: opens on the screen you are on', await page.evaluate(() => document.activeElement.dataset.route) === 'goals');
+    ok('menu: what it covers cannot be reached', await page.evaluate(() => document.querySelector('.main-col').inert && document.getElementById('fab-add').inert));
+    await page.keyboard.press('Escape');
+    ok('menu: Escape closes it and returns to the button', await page.evaluate(() => document.activeElement.id === 'menu-btn' && !document.querySelector('.main-col').inert));
+    await page.click('#menu-btn');
+    await page.click('#sidebar [data-route=debt]');
+    ok('menu: a screen opens and the menu goes away', /Debt/.test(await page.textContent('#view h1')) && !(await page.$('.app.drawer-open')));
+    await page.click('#menu-btn'); await page.mouse.click(380, 400);
+    ok('menu: a tap beside it closes it', !(await page.$('.app.drawer-open')));
+    await page.click('#menu-btn'); await page.click('#search-btn-desktop');
+    ok('menu: Search opens in its place', !!(await page.$('#gs-q')) && !(await page.$('.app.drawer-open')));
+    await page.keyboard.press('Escape');
+    await page.click('#menu-btn'); await page.setViewportSize({ width: 1100, height: 800 });
+    await page.waitForFunction(() => !document.querySelector('.app.drawer-open'));
+    ok('menu: a wide window gives the page back', await page.evaluate(() => !document.querySelector('.main-col').inert) && await page.isVisible('#sidebar') && await page.isHidden('#drawer-close') && await page.isHidden('#menu-btn'));
+  }),
+
+  scene('dashboard', {}, async page => {
+    await open(page);
+    await page.evaluate(() => {
+      const S = Store, d = S.data;
+      d.incomes = Object.fromEntries(d.members.map(m => [m, 0]));
+      let ym = S.thisMonth();
+      d.transactions = [];
+      for (let i = 0; i < 14; i++) {
+        d.transactions.push({ id: 't' + i, date: ym + '-01', category: 'Groceries', description: 'Shop ' + i, amount: 100 + i, who: 'Shared', account: '', notes: '' });
+        ym = S.prevMonth(ym);
+      }
+      S.save(); App.render();
+    });
+    const top = () => page.evaluate(() => [...document.querySelectorAll('.insights-card > .insight-list [data-snooze]')].map(b => b.dataset.snooze));
+    const first = await top();
+    ok('needs you: at most three', first.length > 0 && first.length <= 3, first.length);
+    await page.click(`[data-snooze="${first[0]}"]`);
+    ok('needs you: a snoozed item leaves the list', !(await top()).includes(first[0]));
+    await page.reload();
+    ok('needs you: and stays off after a reload', !(await top()).includes(first[0]));
+    await page.click('#needs-more summary');
+    await page.click(`[data-wake="${first[0]}"]`);
+    ok('needs you: Wake brings it back', (await top()).includes(first[0]));
+    ok('needs you: the fold stays open', await page.evaluate(() => document.getElementById('needs-more')?.open !== false));
+    await page.click(`[data-snooze="${first[0]}"]`); await page.click('.toast-action');
+    ok('needs you: Undo brings it back', (await top()).includes(first[0]));
+    const said = await page.textContent('#chart-pace .help');
+    ok('pace: the words give both months', /\$100 spent by day \d+, against \$101 by the same day of/.test(said), said);
+    ok('pace: both lines are drawn', await page.evaluate(() => document.querySelectorAll('#chart-pace path').length) === 2);
+    const cols = () => page.evaluate(() => document.querySelectorAll('#chart-trend .c-hit').length);
+    const counts = [await cols()];
+    for (const r of ['6M', 'ALL']) { await page.click(`[data-range="${r}"]`); counts.push(await cols()); }
+    ok('trend: 12 months, 6 months, all', counts.join() === '12,6,14', counts.join());
+    await page.click('[data-range="YTD"]');
+    const year = await page.evaluate(() => new Date().getMonth() + 1);
+    ok('trend: this year', await cols() === (year < 3 ? 0 : year), await cols());
+  }),
+
+  scene('edit sheets', {}, async page => {
+    await open(page, '#/budget');
+    await page.click('#b-add');
+    await page.fill('#b-monthly', '45.5'); await page.fill('#b-name', 'Test Line');
+    await page.click('[data-seg-for="b-type"] [data-seg-val="Discretionary"]');
+    ok('sheets: picking a kind swaps the options that go with it', await page.isVisible('#b-rollover-wrap') && await page.isHidden('#b-cashpay-wrap'));
+    const who = await page.evaluate(() => Store.data.members[1]);
+    await page.click(`[data-seg-for="b-sec"] [data-seg-val="${who}"]`);
+    ok('sheets: Save is on screen without scrolling', await page.evaluate(() => document.getElementById('b-save').getBoundingClientRect().bottom <= innerHeight));
+    await page.click('#b-save');
+    ok('sheets: what was picked is saved', await page.evaluate(w => Store.data.budget.some(b => b.name === 'Test Line' && b.monthly === 45.5 && b.type === 'Discretionary' && b.section === w), who));
+    await page.evaluate(() => { location.hash = '#/transactions'; });
+    await page.click('#tx-add');
+    const chip = await page.evaluate(() => { const s = Store, seen = new Set(); return [...s.data.transactions].sort((a, b) => a.date < b.date ? 1 : -1).filter(t => { const k = s.merchantKey(t.description); if (!k || seen.has(k)) return false; seen.add(k); return true; }).slice(0, 6).map(t => t.who); });
+    const n = chip.findIndex(w => w !== 'Shared');
+    await page.click(`[data-qf="${n}"]`);
+    ok('sheets: a one-tap merchant also sets whose it is', await page.getAttribute(`[data-seg-for="tx-who"] [data-seg-val="${chip[n]}"]`, 'aria-pressed') === 'true' && await page.inputValue('#tx-who') === chip[n]);
+    await page.evaluate(() => { Store.addMember('Third'); Store.addMember('Fourth'); App.render(); Views.transactions.openAdd(); });
+    ok('sheets: a bigger household picks from a list', await page.evaluate(() => document.getElementById('tx-who').tagName) === 'SELECT');
+  }),
+
   scene('export and print', { colorScheme: 'dark' }, async page => {
     await open(page, '#/backup');
     const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#exp-csv')]);
@@ -283,4 +364,4 @@ if (failures.length) {
   for (const f of failures) console.error('  - ' + f);
   process.exit(1);
 }
-console.log(`check-app-shell: OK — ${checks} checks on the lock, failures, restore, updates, money boxes, money screens, export and print.`);
+console.log(`check-app-shell: OK — ${checks} checks on the lock, failures, restore, updates, money boxes, money screens, menu, Dashboard, edit sheets, export and print.`);

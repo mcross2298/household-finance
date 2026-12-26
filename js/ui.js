@@ -63,12 +63,13 @@
         <span class="insight-text">${ALL_CLEAR}</span></div>`;
     }
     return `<ul class="insight-list">
-      ${insights.map(i => `<li class="insight-item tone-${i.tone}">
+      ${insights.map(i => `<li class="insight-item tone-${i.tone}${withActions && i.key ? ' has-snooze' : ''}">
         <a class="insight-row" href="${i.href}">
           <span class="insight-dot" aria-hidden="true"></span>
           <span class="insight-text">${App.esc(i.text)}</span>
           <span class="insight-arrow" aria-hidden="true">›</span>
         </a>
+        ${withActions && i.key ? `<button class="icon-btn insight-snooze" data-snooze="${App.esc(i.key)}" aria-label="Snooze for 30 days: ${App.esc(i.text)}" title="Snooze for 30 days">${icon('clock')}</button>` : ''}
         ${withActions && i.reviewKey ? `<button class="btn ghost sm insight-action" data-review="${App.esc(i.reviewKey)}">Mark reviewed</button>` : ''}
       </li>`).join('')}
     </ul>`;
@@ -98,5 +99,43 @@
     return 'data lives on this device, with backups in your household\u2019s cloud';
   }
 
-  window.UI = { stat, kpi, delta, scRow, empty, miniGoals, insightList, icon, dataResidency };
+  /* The edit-sheet kit: every sheet that changes data is laid out the same
+     way. The figure comes first and large, a choice of two or three is a row
+     of buttons, small headings group the rest, and Save is pinned to the
+     sheet's foot (.sheet-foot). `choice` keeps a hidden input under the id a
+     select would have, so reading .value and 'change' listeners work either
+     way; a longer list stays a select. Set one from code with setChoice. */
+  const sheetK = text => `<span class="sheet-k">${text}</span>`;
+  function choice(id, label, list, picked) {
+    if (list.length > 3) return `<label>${label}<select class="select" id="${id}">${App.options(list, picked)}</select></label>`;
+    return `<div>${sheetK(label)}<div class="sheet-seg" role="group" aria-label="${label}" data-seg-for="${id}">
+        ${list.map(v => `<button type="button" class="btn ghost sm" data-seg-val="${App.esc(v)}" aria-pressed="${v === picked}">${App.esc(v)}</button>`).join('')}
+      </div><input type="hidden" id="${id}" value="${App.esc(picked)}"></div>`;
+  }
+  function setChoice(root, id, val) {
+    root.querySelector('#' + id).value = val;
+    root.querySelectorAll(`[data-seg-for="${id}"] [data-seg-val]`).forEach(b =>
+      b.setAttribute('aria-pressed', String(b.dataset.segVal === val)));
+  }
+  function wireChoices(root) {
+    root.querySelectorAll('[data-seg-for]').forEach(group => group.addEventListener('click', e => {
+      const b = e.target.closest('[data-seg-val]');
+      if (!b) return;
+      const id = group.dataset.segFor;
+      setChoice(root, id, b.dataset.segVal);
+      root.querySelector('#' + id).dispatchEvent(new Event('change', { bubbles: true }));
+    }));
+  }
+  /* A number box, so App.readAmount still tells a slip from a blank. */
+  const amountField = (id, label, value, o) => {
+    o = o || {};
+    if (value && value % 1) value = (+value).toFixed(2);
+    return `<label class="sheet-amt" for="${id}">${sheetK(label)}
+        <span class="sheet-amt-row"><span class="sheet-cur" aria-hidden="true">$</span><input class="sheet-amt-in" id="${id}" type="number" step="0.01" inputmode="decimal" autocomplete="off" value="${App.esc(value)}" placeholder="${App.esc(o.placeholder == null ? '0.00' : o.placeholder)}"${o.disabled ? ' disabled' : ''}>${o.per ? `<span class="sheet-per">${o.per}</span>` : ''}</span>
+      </label>`;
+  };
+  const sheetFoot = (saveId, saveLabel, extra) =>
+    `<div class="btn-row sheet-foot"><button class="btn gold" id="${saveId}">${saveLabel}</button>${extra || ''}</div>`;
+
+  window.UI = { sheetK, choice, setChoice, wireChoices, amountField, sheetFoot, stat, kpi, delta, scRow, empty, miniGoals, insightList, icon, dataResidency };
 })();

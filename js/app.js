@@ -286,6 +286,7 @@
     // it (z-index only, no visible leak) and steal focus off the PIN field —
     // mirroring the same check the hashchange handler already makes below.
     if (window.Lock && Lock.isLocked()) return;
+    closeDrawer(false);
     const m = modal('Search', `
       <input class="input" id="gs-q" type="search" placeholder="Search, or run a command…"
         autocomplete="off" aria-label="Search everything, or run a command">
@@ -562,6 +563,34 @@
     render, toast, modal, confirmDialog, download, esc, options, routeParams, clearRouteParams, go,
     exportTransactionsCSV, exportBanner, downloadBackup, repair, readAmount, openSearch, checkReminders, checkInsightNudges
   };
+
+  /* Below the desktop width the sidebar is a slide-out menu behind the top
+     bar's button, so every screen is two taps away. What it covers can't be
+     tapped or tabbed into while it is open. */
+  function setDrawer(open) {
+    document.querySelector('.app').classList.toggle('drawer-open', open);
+    document.getElementById('drawer-scrim').hidden = !open;
+    document.documentElement.classList.toggle('drawer-lock', open);
+    document.querySelector('.main-col').inert = open;
+    document.getElementById('fab-add').inert = open;
+    document.getElementById('menu-btn').setAttribute('aria-expanded', String(open));
+  }
+  function closeDrawer(restoreFocus) {
+    if (!document.querySelector('.app.drawer-open')) return;
+    setDrawer(false);
+    if (restoreFocus !== false) document.getElementById('menu-btn').focus();
+  }
+  function openDrawer() {
+    setDrawer(true);
+    (document.querySelector('.side-nav a.active') || document.querySelector('.side-nav a')).focus();
+  }
+  document.getElementById('menu-btn').addEventListener('click', openDrawer);
+  document.getElementById('drawer-close').addEventListener('click', () => closeDrawer());
+  document.getElementById('drawer-scrim').addEventListener('click', () => closeDrawer());
+  document.getElementById('sidebar').addEventListener('click', e => { if (e.target.closest('a[href]')) closeDrawer(false); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
+  window.addEventListener('hashchange', () => closeDrawer(false));
+  window.matchMedia('(min-width: 900px)').addEventListener('change', m => { if (m.matches) closeDrawer(false); });
 
   ['search-btn-mobile', 'search-btn-desktop'].forEach(id => {
     const btn = document.getElementById(id);

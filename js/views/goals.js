@@ -100,11 +100,9 @@
 
   function fundModal(g) {
     const m = App.modal('Add money — ' + App.esc(g.name), `
-      <div class="form-grid">
-        <label>Amount to add ($)<input class="input" type="number" step="0.01" id="f-amt" value="${g.monthly || ''}"></label>
-      </div>
+      ${UI.amountField('f-amt', 'Amount to add', g.monthly || '')}
       <p class="help">Currently ${Store.fmt$(g.saved, 0)} of ${Store.fmt$(g.target, 0)}.</p>
-      <div class="btn-row"><button class="btn gold" id="f-go">Add</button></div>`);
+      ${UI.sheetFoot('f-go', 'Add')}`);
     m.el.querySelector('#f-go').addEventListener('click', () => {
       const amt = App.readAmount(m.el.querySelector('#f-amt'), 'Amount', { min: -Infinity });
       if (amt === undefined) return;
@@ -117,17 +115,14 @@
     const isNew = !g;
     const v = g || { name: '', target: '', saved: 0, monthly: '' };
     const m = App.modal(isNew ? 'Add goal' : 'Edit goal', `
-      <div class="form-grid">
+      ${UI.amountField('g-target', 'Target', v.target)}
+      <div class="form-grid sheet-rest">
         <label class="span2">Goal<input class="input" id="g-name" value="${App.esc(v.name)}"></label>
-        <label>Target ($)<input class="input" type="number" id="g-target" value="${v.target}"></label>
         <label>Already saved ($)<input class="input" type="number" id="g-saved" value="${v.saved}"></label>
         <label>Monthly contribution ($)<input class="input" type="number" id="g-monthly" value="${v.monthly}"></label>
-        <label class="checkline"><input type="checkbox" id="g-house" ${v.isHouse ? 'checked' : ''}> House down-payment goal (feeds House Plan)</label>
+        <label class="span2 checkline"><input type="checkbox" id="g-house" ${v.isHouse ? 'checked' : ''}> House down-payment goal (feeds House Plan)</label>
       </div>
-      <div class="btn-row">
-        <button class="btn gold" id="g-save">${isNew ? 'Add' : 'Save'}</button>
-        ${isNew ? '' : '<button class="btn danger ghost" id="g-del">Delete</button>'}
-      </div>`);
+      ${UI.sheetFoot('g-save', isNew ? 'Add' : 'Save', isNew ? '' : '<button class="btn danger ghost" id="g-del">Delete</button>')}`);
     const q = id => m.el.querySelector(id);
     q('#g-save').addEventListener('click', () => {
       const name = q('#g-name').value.trim();

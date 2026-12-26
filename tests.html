@@ -898,6 +898,43 @@
       S.replace(saved);
     })();
 
+    (function () {
+      const S = Store, saved = JSON.parse(JSON.stringify(S.data));
+      const day = n => { const d = new Date(); d.setDate(d.getDate() + n); return S.localIso(d); };
+      const all = () => { const n = S.needsYou(); return n.top.concat(n.more); };
+      const has = k => all().some(i => i.key === k);
+      S.data.incomes = Object.fromEntries(S.data.members.map(m => [m, 0]));
+      S.data.goals.push({ id: 'done', name: 'Finished', target: 10, saved: 10, monthly: 500 });
+      S.save();
+      const n = S.needsYou();
+      t('Needs You shows three at most, worst first', n.top.length === 3 && n.top[0].tone === 'bad' && !n.more.some(i => i.tone === 'bad'), n.top.map(i => i.key).join());
+      t('good news is kept apart from what needs you', n.good.some(i => i.key === 'funded:done') && all().every(i => i.tone !== 'good'));
+      t('every insight can be snoozed, each on its own key', S.insights().every(i => i.key) && new Set(all().map(i => i.key)).size === all().length);
+      const count = S.insights().length;
+      t('snoozing takes an item off the list and keeps it listed as snoozed', S.snoozeInsight('surplus') && !has('surplus') && S.needsYou().snoozed.some(i => i.key === 'surplus'));
+      t('a snooze hides nothing from the Executive Summary or Ask', S.insights().length === count);
+      t('a snooze ends by itself after 30 days', S.data.snoozed.surplus.until === day(30));
+      S.data.snoozed.surplus.until = day(0);
+      t('and the item is back that day', has('surplus'));
+      S.snoozeInsight('surplus'); S.data.snoozed.surplus.tone = 'warn';
+      t('an item that got worse comes back early', has('surplus'));
+      S.snoozeInsight('surplus'); S.wakeInsight('surplus');
+      t('waking an item brings it back', has('surplus') && !S.data.snoozed.surplus);
+      t('an item that is not there cannot be snoozed', S.snoozeInsight('nothing') === false);
+
+      const today = new Date(), dim = S.daysInMonth(S.thisMonth());
+      S.data.transactions = [];
+      S.data.budget = [{ id: 'one', name: 'Bill One', section: 'Shared', category: 'Other', type: 'Fixed', monthly: 10, dueDay: Math.min(dim, today.getDate()) }];
+      t('a bill due this week is on the list', has('due-soon'));
+      S.snoozeInsight('due-soon');
+      t('and snoozes', !has('due-soon'));
+      S.data.budget.push(Object.assign({}, S.data.budget[0], { id: 'two', name: 'Bill Two' }));
+      t('another bill joining it ends the snooze', has('due-soon'));
+      S.snoozeInsight('due-soon'); S.data.budget.pop();
+      t('a bill leaving it does not', !has('due-soon'));
+      S.replace(saved);
+    })();
+
     // Note: Cross-Household-'s harness also checks integrityCheck() (seed
     // passes, bad rows get caught) — that function doesn't exist in this
     // repo yet (a separate, older hardening gap, not part of this port), so
