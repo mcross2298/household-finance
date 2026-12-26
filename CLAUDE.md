@@ -179,6 +179,10 @@ UI/UX-visible change without checking whether either surface needs a touch.
   account of each type (`flowAccount`), never on every one.
 - `debt.rate == null` means the APR isn't on file, not 0%: `debtPayoff` then
   returns `interest: null` and `noRate`.
+- `Store.needsYou()` is the Dashboard's list. Every item in `allInsights()`
+  (`03-budget.js`) needs a stable `key` naming what it is about, not a running
+  total, or it can't be snoozed (`data.snoozed`). Only that list hides a
+  snoozed item; `insights()` still returns it.
 - `Store.touchTransactions()` before `save()` after any change to
   transactions: it also moves linked refunds (`refundOf`) and the rollover a
   closed month carried.
@@ -215,6 +219,10 @@ UI/UX-visible change without checking whether either surface needs a touch.
   `parseFloat(...) || 0`, which saves a slip as 0. A person's restore, reset
   or fresh start goes through the `Store` functions that keep a copy for Undo
   (`restoreBackup`, `resetKeepingCopy`, `startFreshKeepingCopy`).
+- A sheet that changes data uses the kit in `js/ui.js`: the figure first
+  (`UI.amountField`), a choice of three or fewer as buttons (`UI.choice`, then
+  `UI.wireChoices(m.el)`), and `UI.sheetFoot` last. Add it to `OVERLAYS` in
+  `scripts/check-a11y.mjs`.
 - No build tooling — don't introduce one for a small change. If a task seems
   to need bundling/transpiling, that's a sign to reconsider the approach.
 - No comments unless something is genuinely non-obvious (a workaround, a
@@ -241,7 +249,8 @@ UI/UX-visible change without checking whether either surface needs a touch.
   `--r-*` token (every value the app actually uses is named — see the
   comments above the token block in `css/styles.css` for why nothing was
   collapsed to a smaller scale); `a11y`
-  (`scripts/check-a11y.mjs`), which checks contrast and 44px touch targets
+  (`scripts/check-a11y.mjs`), which checks contrast, 44px touch targets, the
+  12px text floor and sideways scrolling, with the menu and edit sheets open too,
   across every route in both light and dark themes; `start-fresh`
   (`scripts/check-start-fresh.mjs`, H-I4 — VOC/VOA Kaizen audit), which
   drives the real "Start fresh" button + confirm-modal path on the Export &

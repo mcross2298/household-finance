@@ -312,7 +312,7 @@
       <div class="form-grid">
         ${fields.map(f => `<label>${f[0].toUpperCase() + f.slice(1)}${required.includes(f) ? ' *' : ''}${sel(f)}</label>`).join('')}
       </div>
-      <div class="btn-row"><button class="btn gold" id="map-go">Preview rows</button></div>`);
+      ${UI.sheetFoot('map-go', 'Preview rows')}`);
     m.el.querySelector('#map-go').addEventListener('click', () => {
       const chosen = {};
       m.el.querySelectorAll('[data-map]').forEach(s => chosen[s.dataset.map] = +s.value);

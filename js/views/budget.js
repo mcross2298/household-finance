@@ -217,12 +217,12 @@
 
   function addMemberModal() {
     const m = App.modal('Add household member', `
-      <div class="form-grid">
+      ${UI.amountField('m-inc', 'Monthly take-home', '', { placeholder: '0', per: 'a month' })}
+      <div class="form-grid sheet-rest">
         <label class="span2">Name<input class="input" id="m-name" placeholder="e.g. Alex" autocomplete="off"></label>
-        <label class="span2">Monthly take-home ($)<input class="input" type="number" min="0" step="1" id="m-inc" value="0"></label>
       </div>
       <p class="help">You can attribute budget lines and transactions to this person, and “Shared” costs split evenly across everyone.</p>
-      <div class="btn-row"><button class="btn gold" id="m-save">Add</button></div>`);
+      ${UI.sheetFoot('m-save', 'Add')}`);
     const g = id => m.el.querySelector(id);
     g('#m-name').focus();
     g('#m-save').addEventListener('click', () => {
@@ -241,12 +241,14 @@
     const isNew = !b;
     const v = b || { name: '', section: 'Shared', category: 'Other', type: 'Fixed', monthly: '', notes: '' };
     const m = App.modal(isNew ? 'Add budget line' : 'Edit budget line', `
-      <div class="form-grid">
+      ${UI.amountField('b-monthly', 'Amount', v.monthly, { per: 'a month' })}
+      <div class="form-grid sheet-rest">
         <label class="span2">Expense<input class="input" id="b-name" value="${App.esc(v.name)}" placeholder="e.g. Rent"></label>
-        <label>Section<select class="select" id="b-sec">${App.options(Store.WHO, v.section)}</select></label>
-        <label>Category<select class="select" id="b-cat">${App.options(Store.CATEGORIES, v.category)}</select></label>
-        <label>Type<select class="select" id="b-type">${App.options(Store.TYPES, v.type)}</select></label>
-        <label>Monthly ($)<input class="input" type="number" step="0.01" id="b-monthly" value="${v.monthly}"></label>
+      </div>
+      ${UI.choice('b-sec', 'Whose', Store.WHO, v.section)}
+      ${UI.choice('b-type', 'Kind', Store.TYPES, v.type)}
+      <div class="form-grid sheet-rest">
+        <label class="span2">Category<select class="select" id="b-cat">${App.options(Store.CATEGORIES, v.category)}</select></label>
         <label>Due day<select class="select" id="b-due">
           <option value="">— none —</option>
           ${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}"${+v.dueDay === i + 1 ? ' selected' : ''}>${i + 1}</option>`).join('')}
@@ -262,11 +264,9 @@
           <datalist id="b-flexgroup-list"></datalist>
         </label>
       </div>
-      <div class="btn-row">
-        <button class="btn gold" id="b-save">${isNew ? 'Add' : 'Save'}</button>
-        ${isNew ? '' : '<button class="btn danger ghost" id="b-del">Delete</button>'}
-      </div>`);
+      ${UI.sheetFoot('b-save', isNew ? 'Add' : 'Save', isNew ? '' : '<button class="btn danger ghost" id="b-del">Delete</button>')}`);
     const g = id => m.el.querySelector(id);
+    UI.wireChoices(m.el);
     const syncTypeToggles = () => {
       const type = g('#b-type').value;
       g('#b-cashpay-wrap').style.display = type === 'Fixed' ? '' : 'none';

@@ -7,6 +7,9 @@
 
   let selectedMonth = null;
   let cmpBasis = 'prev'; // comparison card: 'prev' month or 'avg3'
+  const TREND_RANGES = { '6M': '6 months', '12M': '12 months', YTD: 'This year', ALL: 'All' };
+  let trendRange = '12M';
+  let needsOpen = false; // the fold under Needs You survives a re-render
 
   /* Dashboard layout is a per-device preference (which cards show, and in what
      order) — deliberately NOT part of Store's data, so it never travels in a
@@ -14,7 +17,7 @@
      set it. Lives in localStorage directly, same pattern as theme.js. */
   const LAYOUT_KEY = 'householdFinance.dashboardLayout';
   const CARD_LABELS = {
-    insights: 'Insights', thisMonth: 'This Month', compare: 'Month Comparison',
+    insights: 'Needs You', thisMonth: 'This Month', compare: 'Month Comparison',
     spendCharts: 'Spend by Category & Person', trend: 'Monthly Spend Trend',
     goalsWho: 'Goals & Who Pays What'
   };
@@ -49,12 +52,11 @@
     const months = S.monthsWithData();
     const spent = S.txInMonth(month).reduce((s, t) => s + (+t.amount || 0), 0);
     const progress = snap.goals;
-    const insights = snap.insights;
     const dueSoon = isCurrent ? S.dueSoonItems(3) : [];
 
     const layout = loadLayout();
     const cards = {
-      insights: () => insightsSection(insights),
+      insights: () => needsYouSection(S.needsYou()),
       thisMonth: () => `
         <section class="card">
           <div class="card-head">
@@ -77,6 +79,7 @@
             spent > budget ? 'Over budget for the month.'
             : spent > budget * pace * 1.1 ? `Ahead of pace — ${S.fmt$(spent, 0)} spent vs ${S.fmt$(budget * pace, 0)} expected by today.`
             : `On pace — ${S.fmt$(budget * pace, 0)} expected by today.`}</p>` : ''}
+          <div class="pace-chart" id="chart-pace"></div>
           <div class="card-foot"><a class="card-link" href="#/transactions?month=${month}">View month's transactions →</a></div>
         </section>`,
       compare: () => compareSection(month),
@@ -94,6 +97,9 @@
       trend: () => `
         <section class="card">
           <div class="card-head"><h2>Monthly Spend Trend</h2><span class="card-note">tap a month to jump the dashboard there</span></div>
+          <div class="range-chips" role="group" aria-label="Months shown">
+            ${Object.keys(TREND_RANGES).map(r => `<button type="button" class="range-chip" data-range="${r}" aria-pressed="${r === trendRange}">${TREND_RANGES[r]}</button>`).join('')}
+          </div>
           <div id="chart-trend"></div>
         </section>`,
       goalsWho: () => `
@@ -172,6 +178,17 @@
         Store.markSubscriptionReviewed(btn.dataset.review);
         App.render(); App.toast('Marked reviewed');
       }));
+    root.querySelectorAll('[data-snooze]').forEach(btn => btn.addEventListener('click', () => {
+      const key = btn.dataset.snooze;
+      if (!S.snoozeInsight(key)) return;
+      App.render();
+      App.toast('Snoozed for 30 days', '', { label: 'Undo', run: () => { S.wakeInsight(key); App.render(); } });
+    }));
+    root.querySelectorAll('[data-wake]').forEach(btn => btn.addEventListener('click', () => {
+      S.wakeInsight(btn.dataset.wake); App.render();
+    }));
+    const fold = root.querySelector('#needs-more');
+    if (fold) fold.addEventListener('toggle', () => { needsOpen = fold.open; });
     const cmpSel = root.querySelector('#cmp-basis');
     if (cmpSel) cmpSel.addEventListener('change', e => { cmpBasis = e.target.value; App.render(); });
     root.querySelectorAll('[data-cmp-cat]').forEach(tr =>
@@ -192,18 +209,30 @@
     if (chartWho) Charts.whoDonut(chartWho, S.spendByWho(month), null,
       who => App.go('transactions', { month, who }));
 
+    const chartPace = root.querySelector('#chart-pace');
+    if (chartPace) paceChart(chartPace, month);
+
     const chartTrend = root.querySelector('#chart-trend');
-    if (chartTrend && months.length < 3) {
-      const spent = m => S.txInMonth(m).reduce((a, t) => a + (+t.amount || 0), 0);
-      chartTrend.innerHTML = months.map(m =>
-        `<div class="sc-row"><span>${S.fmtMonth(m)}</span><b>${S.fmt$(spent(m), 0)}</b></div>`).join('') +
-        `<p class="help">The trend chart needs three months of history — ${3 - months.length} to go.</p>`;
-    } else if (chartTrend) {
-      const trendMonths = months.slice(-12);
-      Charts.trendColumns(chartTrend, trendMonths,
-        trendMonths.map(m => S.txInMonth(m).reduce((s, t) => s + (+t.amount || 0), 0)), budget,
+    const drawTrend = () => {
+      const spentIn = m => S.txInMonth(m).reduce((a, t) => a + (+t.amount || 0), 0);
+      const shown = trendRange === 'YTD' ? months.filter(m => m.startsWith(S.thisMonth().slice(0, 4)))
+        : trendRange === 'ALL' ? months : months.slice(trendRange === '6M' ? -6 : -12);
+      if (shown.length < 3) {
+        chartTrend.innerHTML = shown.map(m =>
+          `<div class="sc-row"><span>${S.fmtMonth(m)}</span><b>${S.fmt$(spentIn(m), 0)}</b></div>`).join('') +
+          `<p class="help">${months.length < 3 ? `The trend chart needs three months of history — ${3 - months.length} to go.`
+            : 'Fewer than three months here, so they’re listed instead of charted.'}</p>`;
+        return;
+      }
+      Charts.trendColumns(chartTrend, shown, shown.map(spentIn), budget,
         ym => { selectedMonth = ym; App.render(); });
-    }
+    };
+    if (chartTrend) drawTrend();
+    root.querySelectorAll('[data-range]').forEach(b => b.addEventListener('click', () => {
+      trendRange = b.dataset.range;
+      root.querySelectorAll('[data-range]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+      drawTrend();
+    }));
 
     Charts.ring(root.querySelector('#ring-overall'), progress.pct, S.fmtPct(progress.pct, 0), 'saved', '#FFC000');
 
@@ -212,13 +241,74 @@
     }));
   };
 
-  function insightsSection(insights) {
-    return `<section class="card insights-card${insights.length ? ' glance' : ''}">
-      <div class="card-head"><h2>Insights</h2></div>
-      ${UI.insightList(insights, true)}
+  /* Three things at most, worst first. The rest, good news and anything
+     snoozed wait in the fold, counted on its label so nothing is hidden. */
+  function needsYouSection(n) {
+    const folded = [n.more.length && n.more.length + ' more', n.good.length && n.good.length + ' good news', n.snoozed.length && n.snoozed.length + ' snoozed'].filter(Boolean);
+    const list = n.top.length || !folded.length ? UI.insightList(n.top, true)
+      : '<p class="help" style="margin:0 0 8px">Nothing new needs you.</p>';
+    return `<section class="card insights-card${n.top.length ? ' glance' : ''}">
+      <div class="card-head"><h2>Needs You</h2></div>
+      ${list}
+      ${folded.length ? `<details class="needs-more" id="needs-more"${needsOpen ? ' open' : ''}>
+        <summary>${folded.join(' · ')}</summary>
+        ${n.more.length ? UI.insightList(n.more, true) : ''}
+        ${n.good.length ? `<p class="needs-label">Good news</p>${UI.insightList(n.good, true)}` : ''}
+        ${n.snoozed.length ? `<p class="needs-label">Snoozed</p>${n.snoozed.map(i => `<div class="snoozed-row">
+          <span>${App.esc(i.text)}</span><button class="btn ghost sm" data-wake="${App.esc(i.key)}">Wake</button></div>`).join('')}` : ''}
+      </details>` : ''}
     </section>`;
   }
 
+  /* Spending so far, day by day, against the month before as a dashed line.
+     One scale for both; the current month stops at today. */
+  function paceChart(container, month) {
+    const S = Store, prev = S.prevMonth(month);
+    const running = ym => {
+      const byDay = S.spendByDay(ym);
+      let run = 0;
+      return Array.from({ length: S.daysInMonth(ym) }, (_, i) => (run += byDay[ym + '-' + String(i + 1).padStart(2, '0')] || 0));
+    };
+    const all = running(month), before = running(prev), compare = before.some(Boolean);
+    if (!all.some(Boolean) && !compare) return;
+    const isCurrent = month === S.thisMonth();
+    const upto = isCurrent ? new Date().getDate() : all.length;
+    const now = all.slice(0, upto);
+    const spent = now[now.length - 1], then = before[Math.min(upto, before.length) - 1];
+    const words = `${S.fmt$(spent, 0)} spent${isCurrent ? ` by day ${upto}` : ''}` +
+      (compare ? `, against ${S.fmt$(then, 0)} ${isCurrent ? 'by the same day of' : 'in'} ${S.fmtMonth(prev)}` : '');
+    container.innerHTML = `
+      ${compare ? `<div class="pace-legend" aria-hidden="true"><span><i></i>${S.fmtMonth(month)}</span><span><i class="dash"></i>${S.fmtMonth(prev)}</span></div>` : ''}
+      <div class="pace-plot"></div>
+      <p class="help">${words}.</p>`;
+    const plot = container.querySelector('.pace-plot');
+    const el = (tag, attrs, parent) => {
+      const n = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      for (const k in attrs) n.setAttribute(k, attrs[k]);
+      parent.appendChild(n);
+      return n;
+    };
+    const w = plot.clientWidth || 560, h = 160, padL = 48, padR = 10, padT = 10, padB = 24;
+    const days = compare ? Math.max(all.length, before.length) : all.length;
+    const shown = compare ? now.concat(before) : now;
+    const top = Math.max(1, ...shown), step = Math.pow(10, Math.floor(Math.log10(top)));
+    const hi = Math.ceil(top / step) * step, lo = Math.min(0, ...shown);
+    const X = i => padL + i / (days - 1) * (w - padL - padR);
+    const Y = v => padT + (1 - (v - lo) / (hi - lo)) * (h - padT - padB);
+    const money = v => Math.abs(v) >= 1000 ? S.fmt$(v / 1000, 1).replace(/\.0$/, '') + 'k' : S.fmt$(v, 0);
+    const svg = el('svg', { viewBox: `0 0 ${w} ${h}`, width: '100%', height: h, role: 'img', 'aria-label': words }, plot);
+    [lo, (lo + hi) / 2, hi].forEach(v => {
+      el('line', { x1: padL, x2: w - padR, y1: Y(v), y2: Y(v), class: 'c-grid' }, svg);
+      el('text', { x: padL - 6, y: Y(v) + 4, 'text-anchor': 'end', class: 'c-label' }, svg).textContent = money(v);
+    });
+    [1, 15, days].forEach((d, i) => {
+      el('text', { x: X(d - 1), y: h - 6, 'text-anchor': ['start', 'middle', 'end'][i], class: 'c-label' }, svg).textContent = d;
+    });
+    const path = arr => arr.map((v, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(v).toFixed(1)).join(' ');
+    if (compare) el('path', { d: path(before), fill: 'none', class: 'c-line compare' }, svg);
+    el('path', { d: path(now), fill: 'none', class: 'c-line' }, svg);
+    el('circle', { cx: X(now.length - 1), cy: Y(spent), r: 4, class: 'c-dot', fill: 'var(--chart-line)' }, svg);
+  }
 
   /* Side-by-side: this month's categories vs last month or the 3-month average. */
   function compareSection(month) {

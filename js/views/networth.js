@@ -177,7 +177,7 @@
               placeholder="${b == null ? '0' : b}"></label>`;
         }).join('')}
       </div>
-      <div class="btn-row"><button class="btn gold" id="snap-save">Save snapshot</button></div>`);
+      ${UI.sheetFoot('snap-save', 'Save snapshot')}`);
     m.el.querySelector('#snap-save').addEventListener('click', () => {
       const balances = {};
       for (const inp of m.el.querySelectorAll('[data-snap]')) {
@@ -243,20 +243,20 @@
     const shows = isNew ? null : Store.currentBalance(a.id);
     const types = kind === 'debt' ? Store.DEBT_TYPES : ['Checking', 'Savings', 'Investment', 'Other'];
     const m = App.modal((isNew ? 'Add ' : 'Edit ') + (kind === 'debt' ? 'debt' : 'asset'), `
-      <div class="form-grid">
+      ${UI.amountField('ac-balance', (kind === 'debt' ? 'Balance owed' : 'Balance') + ' today', typed == null ? '' : typed, { placeholder: shows == null ? '0.00' : shows })}
+      <div class="form-grid sheet-rest">
         <label class="span2">Name<input class="input" id="ac-name" value="${App.esc(v.name)}" placeholder="${kind === 'debt' ? 'e.g. Car Loan' : 'e.g. HYSA'}"></label>
-        <label class="span2">${kind === 'debt' ? 'Balance owed' : 'Balance'} today ($)<input class="input" type="number" step="0.01" min="0" id="ac-balance" value="${typed == null ? '' : typed}" placeholder="${shows == null ? 'what it shows now' : shows}"></label>
-        <label>Type<select class="select" id="ac-type">${App.options(types, v.type)}</select></label>
-        <label>Owner<select class="select" id="ac-owner">${App.options(Store.WHO, v.owner)}</select></label>
+        <label class="span2">Type<select class="select" id="ac-type">${App.options(types, v.type)}</select></label>
+      </div>
+      ${UI.choice('ac-owner', 'Owner', Store.WHO, v.owner)}
+      <div class="form-grid sheet-rest">
         ${kind === 'debt' ? `
         <label>Monthly payment ($)<input class="input" type="number" step="1" id="ac-payment" value="${v.payment}"></label>
         <label>APR (%)<input class="input" type="number" step="0.01" id="ac-rate" value="${v.rate == null ? '' : v.rate}" placeholder="leave blank if unknown"></label>` : ''}
       </div>
-      <div class="btn-row">
-        <button class="btn gold" id="ac-save">${isNew ? 'Add' : 'Save'}</button>
-        ${isNew ? '' : '<button class="btn danger ghost" id="ac-del">Delete</button>'}
-      </div>`);
+      ${UI.sheetFoot('ac-save', isNew ? 'Add' : 'Save', isNew ? '' : '<button class="btn danger ghost" id="ac-del">Delete</button>')}`);
     const g = id => m.el.querySelector(id);
+    UI.wireChoices(m.el);
     g('#ac-save').addEventListener('click', () => {
       const name = g('#ac-name').value.trim();
       if (!name) return App.toast('Name the account', 'warn');

@@ -226,12 +226,13 @@
     const max = Math.max(budget || 0, ...values) * 1.1 || 1;
     const svg = el('svg', { viewBox: `0 0 ${w} ${h}`, width: '100%', height: h, role: 'img' }, container);
     const n = months.length;
-    const slot = plotW / n, bw = Math.min(44, Math.max(10, slot - 8));
+    const slot = plotW / n, bw = Math.min(44, Math.max(slot * .7, slot - 8));
+    const every = Math.ceil(28 / slot); // labels thin out from the latest month back
     if (budget > 0) {
       const by = padT + (1 - budget / max) * plotH;
       el('line', { x1: padL, x2: w - padR, y1: by, y2: by, class: 'c-ref-line' }, svg);
-      const t = el('text', { x: w - padR, y: by - 5, 'text-anchor': 'end', class: 'c-ref-label' }, svg);
-      t.textContent = 'budget ' + fmt$(budget);
+      const t = el('text', { x: w - padR, y: 11, 'text-anchor': 'end', class: 'c-ref-label' }, svg); // above every column, so none covers it
+      t.textContent = 'dashed line: budget ' + fmt$(budget);
     }
     months.forEach((ym, i) => {
       const v = values[i];
@@ -243,8 +244,10 @@
         const col = el('rect', { x, y, width: bw, height: bh, rx: 4, fill: over ? OVER : BAR }, svg);
         if (animates()) grow(col, { transform: 'scaleY(0)' }, i, null, `${x + bw / 2}px ${padT + plotH}px`);
       }
-      const t = el('text', { x: x + bw / 2, y: h - 8, 'text-anchor': 'middle', class: 'c-label' }, svg);
-      t.textContent = Store.MONTHS[+ym.slice(5) - 1];
+      if ((n - 1 - i) % every === 0) {
+        const t = el('text', { x: x + bw / 2, y: h - 8, 'text-anchor': 'middle', class: 'c-label' }, svg);
+        t.textContent = Store.MONTHS[+ym.slice(5) - 1];
+      }
       // full-column hit target (covers the label too) so the whole slot is tappable
       const hit = el('rect', {
         x: padL + slot * i, y: 0, width: slot, height: h, fill: 'transparent',

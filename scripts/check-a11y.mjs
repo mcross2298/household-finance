@@ -70,8 +70,86 @@ const failures = [];
 // (roadmap X-I2/H-I3) — this locks that state in, it isn't chasing a defect.
 const VIEWPORTS = [{ width: 390, height: 844 }, { width: 320, height: 690 }];
 
-for (const vp of VIEWPORTS) {
-for (const theme of ['light', 'dark']) {
+const OVERLAYS = [
+  ['menu', 'home', '#menu-btn'], ['add budget line', 'budget', '#b-add'], ['edit budget line', 'budget', '.budget-row'],
+  ['add transaction', 'transactions', '#tx-add'], ['edit transaction', 'transactions', '[data-tx]'],
+  ['add goal', 'goals', '#g-add'], ['add money', 'goals', '[data-act=fund]'],
+  ['planned expense', 'forecast', '#pl-add'], ['balances', 'networth', '#nw-snapshot'],
+  ['edit asset', 'networth', '[data-acct]'], ['add debt', 'networth', '#acct-add-debt']
+];
+
+const scan = page => page.evaluate(() => {
+  const px = s => { const m = String(s).match(/rgba?\(([^)]+)\)/); if (!m) return null;
+    const q = m[1].split(',').map(parseFloat); return [q[0], q[1], q[2], q.length > 3 ? q[3] : 1]; };
+  const over = (f, bg) => [0, 1, 2].map(i => f[3] * f[i] + (1 - f[3]) * bg[i]);
+  const flatten = el => {
+    const layers = []; let n = el;
+    while (n && n !== document.documentElement) {
+      const cs = getComputedStyle(n);
+      if (cs.backgroundImage && cs.backgroundImage !== 'none') {
+        const g = cs.backgroundImage.match(/rgba?\([^)]+\)/); const c = g && px(g[0]); if (c) layers.push(c);
+      }
+      const c = px(cs.backgroundColor); if (c && c[3] > 0) layers.push(c);
+      n = n.parentElement;
+    }
+    layers.push(px(getComputedStyle(document.documentElement).backgroundColor) || [255, 255, 255, 1]);
+    layers.push([255, 255, 255, 1]);
+    let base = layers[layers.length - 1].slice(0, 3);
+    for (let i = layers.length - 2; i >= 0; i--) base = over(layers[i], base);
+    return base;
+  };
+  const lum = c => { const s = c.map(v => { v /= 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); });
+    return .2126 * s[0] + .7152 * s[1] + .0722 * s[2]; };
+
+  const contrast = [], targets = [], small = [];
+  document.querySelectorAll('*').forEach(el => {
+    const cs = getComputedStyle(el);
+    if (cs.visibility === 'hidden' || cs.display === 'none') return;
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+
+    const text = [...el.childNodes].filter(n => n.nodeType === 3 && n.textContent.trim())
+      .map(n => n.textContent.trim()).join(' ');
+    if (text && parseFloat(cs.fontSize) < 12) small.push({ size: cs.fontSize, cls: String(el.getAttribute('class') || el.tagName).slice(0, 40), text: text.slice(0, 40) });
+    // SVG paints via fill/stroke, not color — measuring `color` there is meaningless
+    if (text && !(el instanceof SVGElement)) {
+      const fg = px(cs.color);
+      if (fg) {
+        const bg = flatten(el);
+        const f = fg[3] < 1 ? over(fg, bg) : fg.slice(0, 3);
+        const L1 = lum(f), L2 = lum(bg);
+        const ratio = (Math.max(L1, L2) + .05) / (Math.min(L1, L2) + .05);
+        const size = parseFloat(cs.fontSize);
+        const need = (size >= 24 || (size >= 18.66 && +cs.fontWeight >= 700)) ? 3 : 4.5;
+        if (ratio < need) contrast.push({
+          ratio: +ratio.toFixed(2), need, size: Math.round(size),
+          cls: (el.className.toString() || el.tagName).slice(0, 40), text: text.slice(0, 40)
+        });
+      }
+    }
+    if (el.matches('button,a[href],input,select,[role=button]') && (r.height < 44 || r.width < 44)) {
+      targets.push({ cls: (el.className.toString() || el.tagName).slice(0, 40), tag: el.tagName,
+        h: Math.round(r.height), w: Math.round(r.width),
+        label: (el.textContent || el.getAttribute('aria-label') || el.id || '').trim().slice(0, 30) });
+    }
+  });
+  const wide = document.documentElement.scrollWidth - innerWidth;
+  return { contrast, targets, small, wide };
+});
+
+const report = (found, where) => {
+  for (const c of found.small) failures.push(`[small] ${where} .${c.cls} — ${c.size}, nothing reads below 12px ("${c.text}")`);
+  if (found.wide > 0) failures.push(`[wide] ${where} — scrolls ${found.wide}px sideways`);
+  for (const c of found.contrast) {
+    failures.push(`[contrast] ${where} .${c.cls} — ${c.ratio}:1, needs ${c.need} (${c.size}px "${c.text}")`);
+  }
+  for (const t of found.targets) {
+    if (TARGET_EXEMPT.some(e => e.match.test(e.field === 'tag' ? t.tag : t.cls))) continue;
+    failures.push(`[target] ${where} .${t.cls} — ${t.h}x${t.w}px, needs 44 ("${t.label}")`);
+  }
+};
+
+await Promise.all(VIEWPORTS.flatMap(vp => ['light', 'dark'].map(async theme => {
   const ctx = await browser.newContext({ viewport: vp, colorScheme: theme });
   const page = await ctx.newPage();
   page.on('pageerror', e => failures.push(`[js] ${vp.width}px ${theme}: ${e.message}`));
@@ -83,74 +161,22 @@ for (const theme of ['light', 'dark']) {
     if (skip) { await skip.click(); await page.waitForTimeout(100); }
 
     if (await page.$('#screen-failed')) failures.push(`[js] #/${route} could not open`);
-    const found = await page.evaluate(() => {
-      const px = s => { const m = String(s).match(/rgba?\(([^)]+)\)/); if (!m) return null;
-        const q = m[1].split(',').map(parseFloat); return [q[0], q[1], q[2], q.length > 3 ? q[3] : 1]; };
-      const over = (f, bg) => [0, 1, 2].map(i => f[3] * f[i] + (1 - f[3]) * bg[i]);
-      const flatten = el => {
-        const layers = []; let n = el;
-        while (n && n !== document.documentElement) {
-          const cs = getComputedStyle(n);
-          if (cs.backgroundImage && cs.backgroundImage !== 'none') {
-            const g = cs.backgroundImage.match(/rgba?\([^)]+\)/); const c = g && px(g[0]); if (c) layers.push(c);
-          }
-          const c = px(cs.backgroundColor); if (c && c[3] > 0) layers.push(c);
-          n = n.parentElement;
-        }
-        layers.push(px(getComputedStyle(document.documentElement).backgroundColor) || [255, 255, 255, 1]);
-        layers.push([255, 255, 255, 1]);
-        let base = layers[layers.length - 1].slice(0, 3);
-        for (let i = layers.length - 2; i >= 0; i--) base = over(layers[i], base);
-        return base;
-      };
-      const lum = c => { const s = c.map(v => { v /= 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); });
-        return .2126 * s[0] + .7152 * s[1] + .0722 * s[2]; };
+    report(await scan(page), `${vp.width}px ${theme} #/${route}`);
+  }
 
-      const contrast = [], targets = [];
-      document.querySelectorAll('*').forEach(el => {
-        const cs = getComputedStyle(el);
-        if (cs.visibility === 'hidden' || cs.display === 'none') return;
-        const r = el.getBoundingClientRect();
-        if (!r.width || !r.height) return;
-
-        const text = [...el.childNodes].filter(n => n.nodeType === 3 && n.textContent.trim())
-          .map(n => n.textContent.trim()).join(' ');
-        // SVG paints via fill/stroke, not color — measuring `color` there is meaningless
-        if (text && !(el instanceof SVGElement)) {
-          const fg = px(cs.color);
-          if (fg) {
-            const bg = flatten(el);
-            const f = fg[3] < 1 ? over(fg, bg) : fg.slice(0, 3);
-            const L1 = lum(f), L2 = lum(bg);
-            const ratio = (Math.max(L1, L2) + .05) / (Math.min(L1, L2) + .05);
-            const size = parseFloat(cs.fontSize);
-            const need = (size >= 24 || (size >= 18.66 && +cs.fontWeight >= 700)) ? 3 : 4.5;
-            if (ratio < need) contrast.push({
-              ratio: +ratio.toFixed(2), need, size: Math.round(size),
-              cls: (el.className.toString() || el.tagName).slice(0, 40), text: text.slice(0, 40)
-            });
-          }
-        }
-        if (el.matches('button,a[href],input,select,[role=button]') && (r.height < 44 || r.width < 44)) {
-          targets.push({ cls: (el.className.toString() || el.tagName).slice(0, 40), tag: el.tagName,
-            h: Math.round(r.height), w: Math.round(r.width),
-            label: (el.textContent || el.getAttribute('aria-label') || el.id || '').trim().slice(0, 30) });
-        }
-      });
-      return { contrast, targets };
-    });
-
-    for (const c of found.contrast) {
-      failures.push(`[contrast] ${vp.width}px ${theme} #/${route} .${c.cls} — ${c.ratio}:1, needs ${c.need} (${c.size}px "${c.text}")`);
-    }
-    for (const t of found.targets) {
-      if (TARGET_EXEMPT.some(e => e.match.test(e.field === 'tag' ? t.tag : t.cls))) continue;
-      failures.push(`[target] ${vp.width}px ${theme} #/${route} .${t.cls} — ${t.h}x${t.w}px, needs 44 ("${t.label}")`);
-    }
+  /* A menu or a sheet is measured open, not only the page under it. */
+  for (const [name, route, open] of OVERLAYS) {
+    await page.goto(`http://localhost:${PORT}/index.html#/${route}`, { waitUntil: 'networkidle' });
+    const where = `${vp.width}px ${theme} "${name}"`;
+    const el = await page.$(open);
+    if (!el) { failures.push(`[overlay] ${where} — ${open} is not on the page`); continue; }
+    await el.click();
+    await page.waitForTimeout(300); // it slides in
+    report(await scan(page), where);
+    await page.reload();
   }
   await ctx.close();
-}
-}
+})));
 
 await browser.close();
 server.close();
@@ -163,4 +189,4 @@ if (unique.length) {
   console.error('');
   process.exit(1);
 }
-console.log(`check-a11y: ${routes.length} routes x ${VIEWPORTS.length} viewports x 2 themes — contrast and touch targets clean, no JS errors.`);
+console.log(`check-a11y: ${routes.length} routes x ${VIEWPORTS.length} viewports x 2 themes — plus ${OVERLAYS.length} menus and sheets measured open — contrast, touch targets, the 12px text floor and page width clean, no JS errors.`);

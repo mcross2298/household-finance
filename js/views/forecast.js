@@ -186,7 +186,7 @@
     const m = App.modal('Save scenario', `
       <p class="help">Bookmarks “${App.esc(goal.name)}” at ${Store.fmt$(trial, 0)}/mo — give it a name to compare later.</p>
       <label>Name<input class="input" id="sc-name" placeholder="e.g. House 2027" autofocus></label>
-      <div class="btn-row"><button class="btn gold" id="sc-save">Save</button></div>`);
+      ${UI.sheetFoot('sc-save', 'Save')}`);
     const input = m.el.querySelector('#sc-name');
     m.el.querySelector('#sc-save').addEventListener('click', () => {
       const name = input.value.trim();
@@ -205,17 +205,14 @@
     for (let i = 0; i < 18; i++) { months.push(ym); ym = S.nextMonth(ym); }
     const v = p || { name: '', month: months[1], amount: '' };
     const m = App.modal(isNew ? 'Planned expense' : 'Edit planned expense', `
-      <div class="form-grid">
+      ${UI.amountField('pl-amount', 'Amount', v.amount)}
+      <div class="form-grid sheet-rest">
         <label class="span2">What<input class="input" id="pl-name" value="${App.esc(v.name)}" placeholder="e.g. Flights home for the holidays"></label>
-        <label>Month<select class="select" id="pl-month">
+        <label class="span2">Month<select class="select" id="pl-month">
           ${months.map(mm => `<option value="${mm}"${mm === v.month ? ' selected' : ''}>${S.fmtMonth(mm)}</option>`).join('')}
         </select></label>
-        <label>Amount ($)<input class="input" type="number" step="1" min="0" id="pl-amount" value="${v.amount}"></label>
       </div>
-      <div class="btn-row">
-        <button class="btn gold" id="pl-save">${isNew ? 'Add' : 'Save'}</button>
-        ${isNew ? '' : '<button class="btn danger ghost" id="pl-del">Delete</button>'}
-      </div>`);
+      ${UI.sheetFoot('pl-save', isNew ? 'Add' : 'Save', isNew ? '' : '<button class="btn danger ghost" id="pl-del">Delete</button>')}`);
     const g = id => m.el.querySelector(id);
     g('#pl-save').addEventListener('click', () => {
       const name = g('#pl-name').value.trim();
@@ -223,7 +220,7 @@
       const amount = App.readAmount(g('#pl-amount'), 'Amount');
       if (amount === undefined) return;
       if (amount <= 0) return App.toast('Enter an amount', 'warn');
-      const next = { id: isNew ? S.uid() : p.id, name, month: g('#pl-month').value, amount: Math.round(amount) };
+      const next = { id: isNew ? S.uid() : p.id, name, month: g('#pl-month').value, amount: Math.round(amount * 100) / 100 };
       if (isNew) S.data.planned.push(next); else Object.assign(p, next);
       S.save(); m.close(); App.render(); App.toast('Saved — forecast updated');
     });

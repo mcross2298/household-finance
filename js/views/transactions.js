@@ -144,12 +144,14 @@
       <div class="qf-chips">
         ${recents.map((r, i) => `<button type="button" class="qf-chip" data-qf="${i}">${App.esc(Store.prettyMerchant(r.description))} · ${Store.fmt$(r.amount, 2)}</button>`).join('')}
       </div>` : ''}
-      <div class="form-grid">
-        <label>Date<input class="input" type="date" id="tx-date" value="${v.date}"></label>
-        <label>Amount<input class="input" type="number" step="0.01" inputmode="decimal" id="tx-amount" value="${v.amount}" placeholder="0.00"${splitActive ? ' disabled' : ''}></label>
+      ${UI.amountField('tx-amount', 'Amount', v.amount, { disabled: splitActive })}
+      <div class="form-grid sheet-rest">
         <label class="span2">Description<input class="input" id="tx-desc" value="${App.esc(v.description)}" placeholder="e.g. Giant Foods"></label>
         <label>Category<select class="select" id="tx-cat"${splitActive ? ' disabled' : ''}>${App.options(Store.CATEGORIES, v.category)}</select></label>
-        <label>Who<select class="select" id="tx-who">${App.options(Store.WHO, v.who)}</select></label>
+        <label>Date<input class="input" type="date" id="tx-date" value="${v.date}"></label>
+      </div>
+      ${UI.choice('tx-who', 'Whose', Store.WHO, v.who)}
+      <div class="form-grid sheet-rest">
         <label>Account<input class="input" id="tx-account" value="${App.esc(v.account)}" placeholder="e.g. Everyday Card"></label>
         <label>Notes<input class="input" id="tx-notes" value="${App.esc(v.notes)}"></label>
       </div>
@@ -168,11 +170,9 @@
       <label class="learn-toggle"><input type="checkbox" id="tx-learn">
         <span id="tx-learn-text">Remember this merchant → category for future imports</span></label>
       ${isNew ? '' : '<div class="refile" id="tx-refile-box" hidden></div>'}
-      <div class="btn-row">
-        <button class="btn gold" id="tx-save">${isNew ? 'Add' : 'Save'}</button>
-        ${isNew ? '' : '<button class="btn danger ghost" id="tx-del">Delete</button>'}
-      </div>`);
+      ${UI.sheetFoot('tx-save', isNew ? 'Add' : 'Save', isNew ? '' : '<button class="btn danger ghost" id="tx-del">Delete</button>')}`);
     const g = id => m.el.querySelector(id);
+    UI.wireChoices(m.el);
     let splitCleared = false;
     if (!isNew) {
       const splitToggle = g('#tx-split-toggle');
@@ -273,7 +273,7 @@
       g('#tx-amount').value = r.amount;
       g('#tx-desc').value = r.description;
       g('#tx-cat').value = r.category;
-      g('#tx-who').value = r.who;
+      UI.setChoice(m.el, 'tx-who', r.who);
       g('#tx-account').value = r.account;
       g('#tx-amount').focus();
     }));
