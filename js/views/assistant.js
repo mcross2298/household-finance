@@ -34,6 +34,7 @@
     const S = Store;
     const ym = S.thisMonth();
     const snap = S.householdSnapshot(ym);
+    const nw = snap.netWorth.latest;
     return {
       month: ym,
       incomeTotal: S.incomeTotal(),
@@ -45,7 +46,7 @@
       budgetByCategory: S.budgetByCategory(),
       categoryTrends: S.categoryTrends(ym),
       goals: snap.goals,
-      netWorth: snap.netWorth.latest,
+      netWorth: nw && { ym: nw.ym, assets: nw.assets, debts: nw.debts, net: nw.net },
       debt: snap.debt,
       // redacted, when an insight has one, is what leaves the device instead
       // of the on-screen text — see unusualTx's insight in 03-budget.js.

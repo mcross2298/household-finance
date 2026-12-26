@@ -275,8 +275,8 @@
         }
       }
 
-      const last = prevMonth(month);
-      if (txInMonth(last).length && !data.closes[last]) {
+      const last = monthToClose();
+      if (last) {
         out.push({
           tone: 'info',
           text: `${fmtMonth(last)} isn't closed yet — run the five-minute month-end close.`,
@@ -325,7 +325,7 @@
       },
       debt: {
         accounts: debts.length,
-        total: debts.reduce((s, a) => s + (latestBalance(a.id) || 0), 0)
+        total: debts.reduce((s, a) => s + (currentBalance(a.id) || 0), 0)
       }
     };
     let cachedInsights;

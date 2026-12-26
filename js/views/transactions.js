@@ -31,6 +31,8 @@
     const total = list.flatMap(S.spendPieces).filter(p => filters.category === 'all' || p.category === filters.category)
       .reduce((s, p) => s + (+p.amount || 0), 0);
 
+    const byId = new Map(S.data.transactions.map(t => [t.id, t])), back = new Map();
+    for (const t of S.data.transactions) if (t.refundOf) back.set(t.refundOf, (back.get(t.refundOf) || 0) - t.amount);
     root.innerHTML = `
       <div class="page">
         <div class="page-head">
@@ -56,7 +58,7 @@
             <h2>${list.length} transaction${list.length === 1 ? '' : 's'}</h2>
             <span class="card-note">Total ${S.fmt$(total)}</span>
           </div>
-          ${list.length ? `<ul class="tx-list">${list.map(row).join('')}</ul>`
+          ${list.length ? `<ul class="tx-list">${list.map(t => row(t, refundNote(t, byId, back))).join('')}</ul>`
             : '<p class="empty">Nothing matches. Import a statement or add a transaction.</p>'}
         </div>
       </div>`;
@@ -76,7 +78,16 @@
       }));
   };
 
-  function row(t) {
+  /* A refund names its charge, and a charge says how much came back. */
+  function refundNote(t, byId, back) {
+    if (t.refundOf) {
+      const c = byId.get(t.refundOf);
+      return c ? `refund for ${Store.fmtDate(c.date)}, ${Store.fmt$(c.amount, 2)}` : '';
+    }
+    const b = back.get(t.id);
+    return b ? `${Store.fmt$(b, 2)} back · net ${Store.fmt$(t.amount - b, 2)}` : '';
+  }
+  function row(t, note) {
     const color = Charts.whoColor(t.who);
     const split = t.splits && t.splits.length;
     return `<li class="tx-row" data-tx="${t.id}" role="button" tabindex="0">
@@ -87,6 +98,7 @@
           <span class="chip">${App.esc(t.category)}</span>
           ${split ? `<span class="chip" title="${split} categories: ${t.splits.map(s => App.esc(s.category) + ' ' + Store.fmt$(s.amount, 2)).join(', ')}">split ×${split}</span>` : ''}
           <span class="chip who"><i class="swatch" style="background:${color}"></i>${App.esc(t.who)}</span>
+          ${note ? `<span class="tx-account">${note}</span>` : ''}
           ${t.account ? `<span class="tx-account">${App.esc(t.account)}</span>` : ''}
         </div>
       </div>
@@ -155,6 +167,7 @@
       </div>` : ''}
       <label class="learn-toggle"><input type="checkbox" id="tx-learn">
         <span id="tx-learn-text">Remember this merchant → category for future imports</span></label>
+      ${isNew ? '' : '<div class="refile" id="tx-refile-box" hidden></div>'}
       <div class="btn-row">
         <button class="btn gold" id="tx-save">${isNew ? 'Add' : 'Save'}</button>
         ${isNew ? '' : '<button class="btn danger ghost" id="tx-del">Delete</button>'}
@@ -227,16 +240,31 @@
        correcting a wrong category, taught the rules engine nothing. It arms
        itself once the edit actually changes an existing row's category. */
     let learnTouched = false;
+    let refile = [];
+    const syncRefile = () => {
+      if (isNew) return;
+      const box = g('#tx-refile-box'), was = g('#tx-refile');
+      const keep = !was || was.checked;
+      refile = g('#tx-learn').checked && !splitActive
+        ? Store.refilePreview(t.id, v, { description: g('#tx-desc').value, category: g('#tx-cat').value, who: g('#tx-who').value }) : [];
+      box.hidden = !refile.length;
+      if (!refile.length) { box.innerHTML = ''; return; }
+      const n = refile.length === 1 ? '1 earlier charge' : refile.length + ' earlier charges';
+      box.innerHTML = `<label class="learn-toggle"><input type="checkbox" id="tx-refile"${keep ? ' checked' : ''}><span>Also move ${n} filed the same way</span></label>
+        <details><summary>Show ${refile.length === 1 ? 'it' : 'them'}</summary><ul>${refile.map(r => `<li><span>${Store.fmtDate(r.t.date)} · ${App.esc(r.t.description)}</span><b>${Store.fmt$(r.t.amount, 2)}</b></li>`).join('')}</ul></details>`;
+    };
     const syncLearnDefault = () => {
-      if (isNew || learnTouched) return;
+      if (isNew || learnTouched) return syncRefile();
       const changed = g('#tx-cat').value !== v.category;
       g('#tx-learn').checked = changed;
       g('#tx-learn-text').textContent = changed
         ? 'Remember ' + Store.prettyMerchant(g('#tx-desc').value || v.description) + ' → ' + g('#tx-cat').value + ' for future imports'
         : 'Remember this merchant → category for future imports';
+      syncRefile();
     };
     if (!isNew) {
-      g('#tx-learn').addEventListener('change', () => { learnTouched = true; });
+      g('#tx-learn').addEventListener('change', () => { learnTouched = true; syncRefile(); });
+      g('#tx-who').addEventListener('change', syncRefile);
       g('#tx-cat').addEventListener('change', syncLearnDefault);
       g('#tx-desc').addEventListener('input', syncLearnDefault);
     }
@@ -275,14 +303,23 @@
         account: g('#tx-account').value.trim(),
         notes: g('#tx-notes').value.trim()
       };
+      const moving = refile.length && g('#tx-refile') && g('#tx-refile').checked ? refile : [];
+      const target = isNew ? next : t;
+      const relink = isNew || t.amount !== next.amount || t.date !== next.date || t.description !== next.description;
       if (isNew) Store.data.transactions.push(next);
       else Object.assign(t, next);
+      if (relink) Store.linkRefund(target);
       const learned = g('#tx-learn').checked && next.description
         && Store.learnRule(next.description, next.category, next.who);
       if (splitParts) Store.applySplit(next.id, splitParts);
       else if (splitCleared) Store.clearSplit(next.id);
+      const moved = learned && !splitParts ? Store.applyRefile(moving) : [];
       Store.touchTransactions(); Store.save(); m.close(); App.render();
-      App.toast((isNew ? 'Transaction added' : 'Saved') + (learned ? ' · rule remembered' : ''));
+      App.toast((isNew ? 'Transaction added' : 'Saved') + (learned ? ' · rule remembered' : '')
+        + (moved.length ? ` · ${moved.length} earlier moved` : ''), null, moved.length ? {
+        label: 'Undo',
+        run: () => { const n = Store.undoRefile(moved); App.render(); App.toast(`Put ${n} earlier charge${n === 1 ? '' : 's'} back`); }
+      } : null);
     });
     if (!isNew) g('#tx-del').addEventListener('click', () => {
       App.confirmDialog('Delete transaction',

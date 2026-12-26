@@ -139,7 +139,7 @@
               ${dueSoon.slice(0, 3).map(i => `
                 <li class="due-soon-row${i.status === 'overdue' ? ' overdue' : ''}">
                   <span class="due-soon-name">${App.esc(i.name)}</span>
-                  <span class="due-soon-when">${i.status === 'overdue' ? 'overdue' : S.fmtDate(i.due)}</span>
+                  <span class="due-soon-when">${i.status === 'overdue' ? 'overdue' : i.status === 'unseen' ? 'not seen yet' : S.fmtDate(i.due)}</span>
                   <b class="due-soon-amt">${i.kind === 'renewal' ? 'Renews' : S.fmt$(i.amount, 0)}</b>
                 </li>`).join('')}
               ${dueSoon.length > 3 ? `<li class="due-soon-more">+${dueSoon.length - 3} more →</li>` : ''}

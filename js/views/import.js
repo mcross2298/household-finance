@@ -239,6 +239,20 @@
       if (g.confidence === 'rule' || g.confidence === 'bill') p.auto = g.confidence;
       else p.suggested = true;
     }
+    fileRefunds();
+  }
+  /* Money back goes where its charge went, whether that charge is already in
+     the ledger or in this same file. */
+  function fileRefunds() {
+    const pool = Store.data.transactions.concat(pending.filter(p => p.include && +p.amount > 0));
+    for (const p of pending) {
+      if (!p.refund || p.catFromSource) continue;
+      const orig = Store.refundOriginal(p, pool);
+      if (!orig || !orig.category) continue;
+      p.category = orig.category;
+      if (!p.whoFromSource && !whoTouched) p.who = orig.who;
+      p.auto = 'refund'; p.suggested = false; p.confidence = 'refund';
+    }
   }
 
   /* Green path: a row whose category came from an exact learned merchant rule,
@@ -541,7 +555,7 @@
                     <td><select class="select slim" data-i="${i}" data-f="who">${App.options(Store.WHO, p.who)}</select></td>
                     <td>${p.refund ? '<span class="pill auto" title="Money back: kept negative, so it lowers what this category spent">refund</span>' : ''}
                         ${p.moneyIn ? '<span class="pill warn" title="A payment, deposit or transfer, not spending. Tick it only if it really is a charge">money in</span>' : ''}
-                        ${p.auto ? `<span class="pill auto" title="${p.auto === 'rule' ? 'Filled from a learned rule' : 'Matched a recurring budget line'}">auto</span>` : ''}
+                        ${p.auto ? `<span class="pill auto" title="${p.auto === 'refund' ? 'Filed with the charge it gives back for' : p.auto === 'rule' ? 'Filled from a learned rule' : 'Matched a recurring budget line'}">auto</span>` : ''}
                         ${p.suggested ? '<span class="pill warn" title="Similar to a merchant you\'ve categorized before — double-check">suggested</span>' : ''}
                         ${dup ? '<span class="pill warn" title="A transaction with this amount at a similar merchant already exists nearby, or this recurring bill already has a matching transaction this month">dup</span>' : ''}
                         ${bad ? '<span class="pill bad">fix</span>' : ''}</td>
@@ -603,8 +617,12 @@
             who: p.who, account: p.account.trim(), notes: (p.notes || '').trim()
           });
           // Re-learning an auto row is a no-op upsert; new/corrected rows become rules.
-          if (learn) Store.learnRule(p.description, p.category, p.who);
+          // A refund says where one charge went, not where the merchant goes.
+          if (learn && !p.refund) Store.learnRule(p.description, p.category, p.who);
         }
+        // Oldest first, once every row is in: a charge can follow its refund in the file.
+        Store.data.transactions.filter(t => ids.includes(t.id) && Store.isRefund(t))
+          .sort((a, b) => a.date < b.date ? -1 : 1).forEach(Store.linkRefund);
         Store.addImportBatch(sourceName, ids);
         Store.touchTransactions(); Store.save();
         const newRules = Store.data.rules.length - ruleCountBefore;

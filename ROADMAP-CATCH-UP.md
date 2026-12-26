@@ -1,6 +1,6 @@
 # Catching up with Cross-Household-
 
-**Started December 26, 2026 · Status: waves 1 and 2 built, waves 3–5 open**
+**Started December 26, 2026 · Status: waves 1 to 3 built, waves 4 and 5 open**
 
 This repo mirrors the generic parts of the private `Cross-Household-` app. The
 last change that landed in both was the round-ended donut, **November 11, 2026
@@ -66,19 +66,33 @@ this repo as it was before the catch-up, it fails.
 The other repo's PDF fixes were tried here and changed nothing in the exported
 text, so they were left out.
 
-## Wave 3: the money screens
+## Wave 3: the money screens (built)
 
-| Item | Status |
+Each was reproduced here first. 15 new `tests.html` checks and one corrected
+one fail on this repo as it was before, and `scripts/check-app-shell.mjs`
+drives the screens.
+
+| Was | Now |
 |---|---|
-| A debt with no interest rate reports $0 interest. Say the rate is missing | Confirmed |
-| Every Savings account is estimated with the whole monthly deposit, and every Checking account with the whole household cash flow, so two of either count it twice, in the Forecast too. This one is this repo's own | Confirmed |
-| Set one account's balance from its own edit sheet | Confirmed |
-| Net worth: an account new on file isn't a gain; today's figure leads, not the last saved month | Check first |
-| Month close: the oldest unclosed month first, and late charges move the carry | Check first |
-| Bill Calendar: one record per bill per month, "not seen yet" for predictions, a loan's last payment | Check first |
-| Refunds linked to the charge they give back for | Check first |
-| "Remember" also re-files that merchant's earlier charges, shows what it will change, and can be undone | Check first |
-| Card balances: a payment already inside a balance isn't taken off twice | Check first |
+| A debt with no APR reported $0 interest | The interest is unknown, the date is the earliest it could be, and the Debt Payoff Plan names the debt |
+| A payoff date was counted from the last balance typed, so it slid later every month | Counted from today's estimate, the figure on the account's row |
+| Two checking or two savings accounts each got the whole household's cash flow, and the savings deposit was added to savings without leaving checking. The Forecast started from the sum | The first account of each type carries the flow, the others hold their last figure, and the deposit moves once |
+| Setting one balance meant opening every account's | It is on the account's own edit sheet, with the same second look |
+| Net worth showed the last saved month, beside rows showing today | Today's figure, saying how many accounts are estimated |
+| An account's first balance read as money gained | Left out of the change, and said so |
+| Only last month could be closed, so a skipped one was never asked for | The oldest one left open since the first close comes first |
+| A late charge or refund in a closed month left its rollover as it was | The carry moves with it. A month closed before this kept no figures and stays as it was |
+| A bill with no due day stood beside its own predicted charge, and the month's total counted both | One row, dated by the prediction |
+| A predicted charge that hadn't come read "overdue" | "Not seen yet" |
+| A refund was filed by name, and stayed put when its charge was re-filed | Tied to its charge, filed with it, and follows it unless someone filed it elsewhere |
+| "Remember" only taught future imports | It lists earlier charges filed the same way, moves them if left ticked, and offers Undo |
+
+Looked at and left out:
+
+- **A loan's last payment on the Bill Calendar.** Nothing here ties a budget
+  line to the debt it pays, so the app can't tell which payment is the last.
+- **A payment taken off a card balance twice.** It can't happen here: a typed
+  balance ends that month's estimate, and payments only come off later months.
 
 ## Wave 4: how it looks and feels
 
@@ -111,7 +125,7 @@ and accounts never come here.
 
 ## Staying in step
 
-1. Each wave ships with its tests. Waves 1 and 2 share pull request #44.
+1. Each wave ships with its tests. Waves 1 and 2 were pull request #44.
 2. After it merges, refresh the baseline in `Cross-Household-` against this
    repo's `main` and reword the notes it settles. That repo's `sync-drift`
    check fails until this is done.

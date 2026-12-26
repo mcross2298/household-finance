@@ -44,7 +44,7 @@
           <div class="report-kicker">Financial health · ${S.fmtMonth(month)}</div>
           <div class="kpi-grid">
             ${UI.kpi('Net Worth', nwLatest ? S.fmt$(nwLatest.net, 0) : '—',
-              nwLatest && nwPrev ? (nwLatest.net >= nwPrev.net ? '+' : '−') + S.fmt$(Math.abs(nwLatest.net - nwPrev.net), 0) + ' vs last snapshot'
+              nwLatest && nwPrev ? (nwLatest.change >= 0 ? '+' : '−') + S.fmt$(Math.abs(nwLatest.change), 0) + ' since ' + S.fmtMonth(nwPrev.ym) + (nwLatest.estimated ? ', part estimated' : '')
                 : nwLatest ? 'as of ' + S.fmtMonth(nwLatest.ym) : 'no balance snapshots yet',
               null, '#/networth', nwLatest ? nwLatest.net : null)}
             ${UI.kpi('Monthly Surplus', S.fmt$(surplus, 0), 'income − budget', surplus < 0 ? 'bad' : 'gold', '#/budget')}
@@ -189,14 +189,14 @@
       const series = S.netWorthSeries();
       if (!series.length) return 'Take your first balance snapshot';
       const last = series[series.length - 1];
-      return S.fmt$(last.net, 0) + ' · ' + S.fmtMonth(last.ym);
+      return S.fmt$(last.net, 0) + ' · ' + (last.estimated ? 'part estimated' : S.fmtMonth(last.ym));
     };
     const debtLine = () => {
-      const owed = S.data.accounts.filter(a => a.kind === 'debt' && (S.latestBalance(a.id) || 0) > 0);
+      const owed = S.data.accounts.filter(a => a.kind === 'debt' && (S.currentBalance(a.id) || 0) > 0);
       if (!owed.length) return 'All paid off 🎉';
       const conservative = S.debtStrategiesSummary()[0];
       return owed.length + ' debt' + (owed.length > 1 ? 's' : '') +
-        (conservative.months != null ? ' · ' + conservative.months + ' mo at current payments' : '');
+        (conservative.months != null ? ' · ' + (conservative.noRate.length ? 'at least ' : '') + conservative.months + ' mo at current payments' : '');
     };
     const fcLine = () => {
       if (!Object.keys(S.data.snapshots).length) return 'Needs a balance snapshot';

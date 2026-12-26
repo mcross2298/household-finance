@@ -523,7 +523,13 @@
      can nudge toward re-exporting so a linked spreadsheet stays current. Kept
      separate from lastUpdated (which save() always bumps) so exporting doesn't
      itself look like a data edit. */
-  function touchTransactions() { data.needsExport = true; }
+  /* Every edit to the ledger comes through here before save(), so what hangs
+     off a charge (its refund, a closed month's carry) follows it. */
+  function touchTransactions() {
+    data.needsExport = true;
+    followRefunds();
+    settleCarries();
+  }
   function needsExport() { return !!data.needsExport; }
   function markExported() {
     data.needsExport = false;

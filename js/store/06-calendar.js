@@ -47,30 +47,35 @@
       if (!b.renewalDate || b.renewalDate.slice(0, 7) !== month) continue;
       items.push({ kind: 'renewal', id: b.id, name: b.name, amount: 0, due: b.renewalDate, posted: false, section: b.section });
     }
+    // One record per bill. A repeating charge that turns out to be a Fixed
+    // line with no due day dates that line (`predicted`) instead of standing
+    // beside it, where the month's total counted the bill twice.
     // Detected recurring charges the household never told the app about,
     // overlaid alongside the declared schedule above — predictions only
     // make sense looking forward, so skip this for a month already in the
     // past. Skipped when the charge already posted this month (nothing to
     // predict) or when a Fixed line with its own due day already covers it
-    // (that would just duplicate the row above). matchedLine (set only when
-    // a Fixed line matched but has no due day yet) is what the calendar view
-    // uses to offer "set due day from history".
+    // (that would just duplicate the row above).
     if (month >= thisMonth()) {
       for (const s of recurringSeries()) {
         if (s.nextExpected.slice(0, 7) !== month) continue;
         if (s.lastDate.slice(0, 7) === month) continue;
-        const line = matchBudgetLine({ description: s.merchant, amount: s.expectedAmount, category: '' });
-        if (line && line.type === 'Fixed' && line.dueDay) continue;
+        const line = matchBudgetLine({ description: s.merchant, amount: s.expectedAmount, category: s.category });
+        if (line && line.type === 'Fixed') {
+          const bill = items.find(i => i.kind === 'bill' && i.id === line.id);
+          if (bill && !bill.posted && !bill.due) { bill.due = s.nextExpected; bill.predicted = true; }
+          continue;
+        }
         items.push({
           kind: 'detected', id: s.key, name: s.merchant, amount: s.expectedAmount,
-          due: s.nextExpected, posted: false, section: null,
-          matchedLine: line && line.type === 'Fixed' ? line.id : null
+          due: s.nextExpected, posted: false, predicted: true, section: null
         });
       }
     }
     for (const it of items) {
       it.status = it.posted ? 'done'
         : !it.due ? 'undated'
+        : it.due < today && it.predicted ? 'unseen' // a guess that hasn't come true is not a late bill
         : it.due < today ? (month < thisMonth() ? 'missed' : 'overdue')
         : dayDiff(today, it.due) <= 7 ? 'soon'
         : 'upcoming';
@@ -197,21 +202,66 @@
       closed: data.closes[ym] || null
     };
   }
+  /* The month to close next: the oldest one left open, so a skipped March
+     isn't hidden behind April. Months before the household's first close were
+     never part of the routine (a year of imported statements would ask for
+     twelve), and with no close yet it starts at last month. Null when there
+     is nothing to close. */
+  function monthToClose() {
+    const last = prevMonth(thisMonth());
+    const closed = Object.keys(data.closes || {}).sort();
+    const from = closed.length && closed[0] < last ? closed[0] : last;
+    return monthsWithData().find(m => m >= from && m <= last && !data.closes[m] && txInMonth(m).length) || null;
+  }
   /* False when the month is already closed: closing again added the month's
-     leftover to each rollover line a second time. */
+     leftover to each rollover line a second time. The close keeps what each
+     line carried and the spending it was worked out from, for settleCarries(). */
   function closeMonth(ym) {
     if (data.closes[ym]) return false;
     const st = budgetLineStatus(ym);
     data.rolloverBalances = data.rolloverBalances || {};
+    const rollover = {}, carrySpent = {};
     for (const b of data.budget) {
       if (b.type !== 'Discretionary' || !b.rolloverEnabled) continue;
       const spent = (st[b.id] && st[b.id].spent) || 0;
-      const delta = (+b.monthly || 0) - spent;
-      data.rolloverBalances[b.id] = (data.rolloverBalances[b.id] || 0) + delta;
+      const delta = cents((+b.monthly || 0) - spent);
+      data.rolloverBalances[b.id] = cents((data.rolloverBalances[b.id] || 0) + delta);
+      rollover[b.id] = delta;
+      carrySpent[b.id] = cents(spent);
     }
-    data.closes[ym] = { closedAt: new Date().toISOString() };
+    data.closes[ym] = { closedAt: new Date().toISOString(), rollover, carrySpent, ledger: ledgerMark(ym) };
     save();
     return true;
+  }
+  const cents = n => Math.round(n * 100) / 100;
+  /* Changes when a charge in the month does. */
+  function ledgerMark(ym) {
+    const text = JSON.stringify(txInMonth(ym).map(t => [t.id, t.category, +t.amount, t.who, t.description, t.splits || 0]).sort());
+    let h = 5381;
+    for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
+    return h.toString(36);
+  }
+  /* What a closed month carried follows its charges: a late dinner or refund
+     dated in it moves the carry by the same amount. Renaming or re-filing a
+     budget line changes what the month reads too, but no money moved, so with
+     the month's own charges unchanged the new reading is only noted. A month
+     closed before this kept no figures to compare with and stays as it was. */
+  function settleCarries() {
+    for (const [ym, c] of Object.entries(data.closes || {})) {
+      const ids = Object.keys((c && c.rollover) || {});
+      if (!ids.length) continue;
+      const mark = ledgerMark(ym), moved = mark !== c.ledger, st = budgetLineStatus(ym);
+      c.ledger = mark;
+      for (const id of ids) {
+        const line = data.budget.find(b => b.id === id);
+        if (!line || line.type !== 'Discretionary') continue;
+        const spent = cents((st[id] && st[id].spent) || 0), by = cents(c.carrySpent[id] - spent);
+        c.carrySpent[id] = spent;
+        if (!moved || !by || !line.rolloverEnabled) continue;
+        c.rollover[id] = cents(c.rollover[id] + by);
+        data.rolloverBalances[id] = cents((data.rolloverBalances[id] || 0) + by);
+      }
+    }
   }
 
   /* Consecutive closed months (most recent first) a Discretionary line stayed

@@ -155,14 +155,23 @@
 
   // A long message stays longer: about 55 ms a letter, 10 seconds at most.
   const toastTime = msg => Math.max(2600, Math.min(10000, 1400 + String(msg).length * 55));
-  function toast(msg, kind) {
+  /* `action` adds one button ({ label, run }), and the message then stays
+     long enough to reach it. */
+  function toast(msg, kind, action) {
     const root = document.getElementById('toast-root');
     const t = document.createElement('div');
     t.className = 'toast' + (kind ? ' ' + kind : '');
     t.textContent = msg;
+    const hide = () => { t.classList.remove('show'); setTimeout(() => t.remove(), 300); };
+    if (action) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'toast-action'; b.textContent = action.label;
+      b.addEventListener('click', () => { hide(); action.run(); });
+      t.appendChild(b);
+    }
     root.appendChild(t);
     requestAnimationFrame(() => t.classList.add('show'));
-    setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 300); }, toastTime(msg));
+    setTimeout(hide, action ? 10000 : toastTime(msg));
   }
 
   function modal(title, bodyHTML, opts) {

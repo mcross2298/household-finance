@@ -502,13 +502,14 @@
       // forecast() — this cross-checks that estimatedBalance's Checking
       // branch and forecast()'s own first month agree on the same delta,
       // rather than two copies of the same formula that could drift apart.
+      // The savings deposit leaves checking on its way to savings.
       const checkingAcct = S.data.accounts.find(a => a.name === 'Joint Checking');
       clearThisMonth(checkingAcct.id);
       S.saveSnapshot(oneMonthAgo, { [checkingAcct.id]: 5000 });
       const fc1 = S.forecast(1);
       const estChecking = S.estimatedBalance(checkingAcct.id);
       t('estimatedBalance\'s Checking roll-forward agrees with forecast()\'s own delta',
-        !!estChecking && near(estChecking.balance, 5000 + fc1.months[0].delta, 0.01),
+        !!estChecking && near(estChecking.balance, 5000 + fc1.months[0].delta - S.data.invest.hysa.deposit, 0.01),
         JSON.stringify([estChecking, fc1.months[0]]));
 
       const freshDebt = { id: 'est-debt-fresh', name: 'Fresh Loan', kind: 'debt', type: 'Loan', owner: 'Shared', payment: 100, rate: 5 };
@@ -613,7 +614,7 @@
       return near(snap.netWorth.latest.net, last.net) && snap.netWorth.latest.ym === last.ym;
     })());
     t('snapshot.debt.total sums debt balances', near(snap.debt.total,
-      S.data.accounts.filter(a => a.kind === 'debt').reduce((s, a) => s + (S.latestBalance(a.id) || 0), 0)));
+      S.data.accounts.filter(a => a.kind === 'debt').reduce((s, a) => s + (S.currentBalance(a.id) || 0), 0)));
     t('snapshot.insights (lazy) equals insights()', snap.insights.length === S.insights().length);
 
     /* unusualTx's insight: the on-screen text still names a cleaned-up
@@ -652,6 +653,143 @@
       t('an insight with no redacted field falls back to its own text unchanged',
         ins.filter(i => i !== u).every(i => (i.redacted || i.text) === i.text));
       S.data.transactions = savedTx;
+    })();
+
+    /* Catch-up wave 3 (ROADMAP-CATCH-UP.md): the money screens. Each of these
+       failed before it. */
+    (function () {
+      const saved = JSON.parse(JSON.stringify(S.data));
+      const now = S.thisMonth(), last = S.prevMonth(now), before = S.prevMonth(last);
+      const near = (a, b, e) => Math.abs(a - b) <= (e || 0.01);
+      const acct = (id, kind, type, payment, rate) => ({ id, name: id, kind, type, owner: 'Shared', payment: payment || 0, rate: rate == null ? null : rate });
+      const tx = (id, date, category, description, amount, who) => ({ id, date, category, description, amount, who: who || 'Shared', account: '', notes: '' });
+      const bl = (id, type, category, monthly, name, more) => Object.assign({ id, name, section: 'Shared', category, type, monthly, notes: '', flexGroup: null }, more);
+      /* A check that throws (a function an older version lacks) fails on its own. */
+      const chk = (name, run) => { let r; try { r = run(); } catch (e) { r = [false, e.message]; } t(name, r[0], JSON.stringify(r[1])); };
+
+      chk('a debt with no APR has unknown interest, not $0', () => {
+        S.data.accounts = [acct('Card', 'debt', 'Credit Card', 100), acct('Loan', 'debt', 'Loan', 100, 12), acct('Zero', 'debt', 'Loan', 100, 0)];
+        S.data.snapshots = { [now]: { Card: 1000, Loan: 1000, Zero: 1000 } };
+        const [c, z] = [S.debtPayoff(S.data.accounts[0], 0), S.debtPayoff(S.data.accounts[2], 0)];
+        return [c.interest === null && c.noRate === true && c.months === 10 && z.interest === 0 && z.noRate === false, [c, z]];
+      });
+      chk('the payoff summary names the debt with no APR and totals the rest', () => {
+        const s = S.debtStrategiesSummary()[0], loan = S.debtPayoff(S.data.accounts[1], 0);
+        return [s.noRate.join() === 'Card' && near(s.interest, loan.interest) && S.debtPayoffOrderComparison(0).snowball.noRate.join() === 'Card', s];
+      });
+      chk('an APR being tried answers for a debt that has none', () => [S.debtPayoff(S.data.accounts[0], 0, 12).interest > 0, null]);
+      chk('a payoff counts from today\'s balance, not the last one typed', () => {
+        S.data.snapshots = { [before]: { Zero: 1000 } };
+        return [S.debtPayoff(S.data.accounts[2], 0).months === 8, S.debtPayoff(S.data.accounts[2], 0)];
+      });
+
+      chk('two checking and two savings accounts move by one household\'s cash flow', () => {
+        S.data.accounts = [acct('C1', 'asset', 'Checking'), acct('C2', 'asset', 'Checking'), acct('S1', 'asset', 'Savings'), acct('S2', 'asset', 'Savings')];
+        S.data.snapshots = { [last]: { C1: 1000, C2: 1000, S1: 1000, S2: 1000 } };
+        S.data.planned = []; S.data.invest.hysa.apys = [0, 0, 0]; S.data.invest.hysa.deposit = 400;
+        const f = S.forecast(1);
+        return [near(f.start, 4000 + f.months[0].delta) && S.estimatedBalance('C2').balance === 1000 && S.estimatedBalance('S1').balance === 1400 && S.estimatedBalance('S2').balance === 1000,
+          [f.start, f.months[0].delta]];
+      });
+      chk('a savings deposit already on the budget leaves checking once', () => {
+        const was = S.data.budget; S.data.budget = was.concat(bl('sv', 'Fixed', 'Savings', 400, 'To savings'));
+        const f = S.forecast(1), est = S.estimatedBalance('C1').balance; S.data.budget = was;
+        return [near(est, 1000 + f.months[0].delta), [est, f.months[0].delta]];
+      });
+
+      chk('net worth ends on today\'s figure, the sum of its rows', () => {
+        const s = S.netWorthSeries(), p = s[s.length - 1];
+        const rows = S.data.accounts.reduce((n, a) => n + S.currentBalance(a.id), 0);
+        return [p.ym === now && near(p.net, rows) && p.estimated === 4 && S.householdSnapshot(now).netWorth.latest.ym === now, [p, rows]];
+      });
+      chk('an account\'s first balance is not counted as a gain', () => {
+        S.data.snapshots = { [last]: { C1: 1000 }, [now]: { C1: 1100, C2: 5000 } };
+        const p = S.netWorthSeries().pop();
+        return [near(p.change, 100) && near(p.added, 5000) && p.addedCount === 1 && near(p.net, 6100), p];
+      });
+
+      const day = (ym, d) => ym + '-' + String(d).padStart(2, '0');
+      chk('the oldest month left open is the one to close', () => {
+        const old = S.prevMonth(before), older = S.prevMonth(old);
+        S.data.transactions = [older, old, before, last].map((m, i) => tx('m' + i, day(m, 5), 'Groceries', 'MARKET', 10));
+        S.data.closes = {}; const none = S.monthToClose();
+        S.data.closes = { [old]: { closedAt: '2026-01-01T00:00:00Z' } }; const skipped = S.monthToClose();
+        S.data.closes[before] = S.data.closes[last] = { closedAt: '2026-01-01T00:00:00Z' }; const done = S.monthToClose();
+        return [none === last && skipped === before && done === null, [none, skipped, done]];
+      });
+      chk('a late charge or refund moves what a closed month carried', () => {
+        S.data.budget = [bl('g', 'Discretionary', 'Groceries', 500, 'Food', { rolloverEnabled: true })];
+        S.data.transactions = [tx('a', day(last, 4), 'Groceries', 'MARKET', 100)];
+        S.data.rolloverBalances = {}; S.data.closes = {};
+        S.closeMonth(last); const first = S.data.rolloverBalances.g;
+        S.data.transactions.push(tx('b', day(last, 28), 'Groceries', 'MARKET', 50)); S.touchTransactions(); const late = S.data.rolloverBalances.g;
+        S.data.transactions.push(tx('c', day(now, 1), 'Groceries', 'MARKET', 70)); S.touchTransactions(); const other = S.data.rolloverBalances.g;
+        return [first === 400 && late === 350 && other === 350 && S.data.closes[last].rollover.g === 350, [first, late, other]];
+      });
+      chk('re-filing a budget line moves no carry', () => {
+        S.data.budget[0].category = 'Pets';
+        S.data.transactions.push(tx('d', day(now, 1), 'Pets', 'VET', 5)); S.touchTransactions();
+        const n = S.data.rolloverBalances.g;
+        return [n === 350, n];
+      });
+
+      chk('a predicted bill is one row on the calendar, not two', () => {
+        S.data.closes = {}; S.data.rolloverBalances = {};
+        const today = S.localIso();
+        const back = n => { const d = new Date(today + 'T12:00:00'); d.setDate(d.getDate() - n); return S.localIso(d); };
+        // The next charge is expected today, so the row is always this month's.
+        S.data.transactions = [90, 60, 30].map((n, i) => tx('t' + i, back(n), 'Auto', 'TOYOTA FINANCIAL', 350));
+        S.data.budget = [bl('car', 'Fixed', 'Auto', 350, 'Car Payment')];
+        if (back(30).slice(0, 7) === today.slice(0, 7)) return [true, 'a 31st: last charge is already this month'];
+        const rows = S.monthSchedule(now);
+        return [rows.length === 1 && rows[0].kind === 'bill' && rows[0].due === today && rows[0].predicted === true, rows];
+      });
+      chk('a prediction that has not come true is "not seen yet", not overdue', () => {
+        const today = S.localIso(), dom = +today.slice(8);
+        if (dom < 3) return [true, 'too early in the month to have a past prediction'];
+        const at = n => { const d = new Date(today + 'T12:00:00'); d.setDate(d.getDate() - n); return S.localIso(d); };
+        const n = Math.min(dom - 1, 10); // expected n days ago, still this month
+        S.data.transactions = [90 + n, 60 + n, 30 + n].map((k, i) => tx('t' + i, at(k), 'Entertainment', 'ZZGYMBOX', 20));
+        S.data.budget = [];
+        if (at(30 + n).slice(0, 7) === now) return [true, 'last charge is this month'];
+        const rows = S.monthSchedule(now);
+        return [rows.length === 1 && rows[0].status === 'unseen' && !S.insights().some(i => /past due/.test(i.text)), rows];
+      });
+
+      chk('a refund finds its charge and follows it', () => {
+        S.data.closes = {};
+        S.data.transactions = [tx('c1', '2026-03-02', 'Shopping', 'BIGBOX 0012', 80), tx('c2', '2026-03-09', 'Shopping', 'BIGBOX 0044', 30), tx('r', '2026-03-20', 'Shopping', 'BIGBOX 0012', -80)];
+        S.linkRefund(S.data.transactions[2]);
+        S.data.transactions[0].category = 'Gifts'; S.touchTransactions();
+        const r = S.data.transactions[2];
+        return [r.refundOf === 'c1' && r.category === 'Gifts' && !S.spendByCategory('2026-03').Gifts, r];
+      });
+      chk('a refund someone filed elsewhere stays there', () => {
+        const r = S.data.transactions[2]; r.category = 'Pets'; S.touchTransactions();
+        S.data.transactions[0].category = 'Travel'; S.touchTransactions();
+        return [r.category === 'Pets', r];
+      });
+      chk('a charge is refunded once, and "The" is not a shop', () => {
+        S.data.transactions = [tx('c1', '2026-03-02', 'Shopping', 'BIGBOX', 80), tx('h', '2026-03-02', 'Shopping', 'THE HOME BARN', 80)];
+        const r1 = tx('r1', '2026-03-20', 'Other', 'BIGBOX', -80), r2 = tx('r2', '2026-03-21', 'Other', 'BIGBOX', -80);
+        S.data.transactions.push(r1); S.linkRefund(r1); S.data.transactions.push(r2); S.linkRefund(r2);
+        return [r1.refundOf === 'c1' && !r2.refundOf && S.refundOriginal(tx('p', '2026-03-22', 'Other', 'THE PET SHED', -80)) === null, [r1, r2]];
+      });
+      chk('a card payment is never linked as a refund', () => {
+        S.data.transactions = [tx('c', '2026-03-02', 'Shopping', 'BIGBOX PAYMENT PLAN', 80)];
+        const r = tx('r', '2026-03-20', 'Other', 'BIGBOX PAYMENT', -80); S.linkRefund(r);
+        return [!r.refundOf, r];
+      });
+
+      chk('Remember lists only the charges filed the same way, and undo puts them back', () => {
+        S.data.transactions = [tx('now', '2026-03-20', 'Groceries', 'ZZMART 01', 9), tx('same', '2026-02-20', 'Other', 'ZZMART 02', 8, 'Alex'), tx('chosen', '2026-01-20', 'Gifts', 'ZZMART 03', 7), tx('else', '2026-02-02', 'Other', 'ELSEWHERE', 6)];
+        const rows = S.refilePreview('now', { category: 'Other', who: 'Shared' }, { description: 'ZZMART 01', category: 'Groceries', who: 'Shared' });
+        const listed = rows.map(r => r.id).join(), untouched = S.data.transactions[1].category === 'Other';
+        const moved = S.applyRefile(rows), after = S.data.transactions.map(t => t.category + '/' + t.who).join();
+        const n = S.undoRefile(moved), back = S.data.transactions[1].category;
+        return [listed === 'same' && untouched && after === 'Groceries/Shared,Groceries/Alex,Gifts/Shared,Other/Shared' && n === 1 && back === 'Other', [listed, after, n, back]];
+      });
+      S.replace(saved);
     })();
 
     /* Catch-up wave 1 (ROADMAP-CATCH-UP.md): each of these failed before it. */
