@@ -8,6 +8,7 @@
 'use strict';
 
   const KEY = 'householdFinance.v1';
+  const DATA_VERSION = 16;
 
   const CATEGORIES = [
     'Housing', 'Utilities', 'Internet & Streaming', 'Insurance', 'Auto',
@@ -59,9 +60,9 @@
       ({ id: uid(), name, kind, type, owner, payment: payment || 0, rate: rate == null ? null : rate });
 
     const now = new Date();
-    const ym = now.toISOString().slice(0, 7);
+    const ym = localIso(now).slice(0, 7);
     const day = d => ym + '-' + String(d).padStart(2, '0');
-    const addMonths = n => new Date(now.getFullYear(), now.getMonth() + n, 15).toISOString().slice(0, 10);
+    const addMonths = n => localIso(new Date(now.getFullYear(), now.getMonth() + n, 15));
     const year = now.getFullYear();
     const note = 'Demo data — clear it from the Data screen to start fresh';
 
@@ -248,6 +249,42 @@
     data = seed();
     save();
   }
+  /* An open edit sheet holds the very record it is editing. When another
+     tab's copy arrives underneath, each record still there is updated in
+     place, so saving that sheet still reaches the ledger. Accessors (a Roth
+     goal's live `saved`) are re-made by wireRothGoalLinks() afterwards. */
+  function keepRecords(prev, next) {
+    for (const key of Object.keys(next)) {
+      if (!Array.isArray(next[key]) || !Array.isArray(prev[key])) continue;
+      const old = new Map(prev[key].filter(x => x && typeof x === 'object' && x.id != null).map(x => [x.id, x]));
+      next[key].forEach((row, i) => {
+        const was = row && typeof row === 'object' && row.id != null && old.get(row.id);
+        if (!was || was === row) return;
+        old.delete(row.id);
+        for (const k of Object.keys(was)) delete was[k];
+        next[key][i] = Object.assign(was, row);
+      });
+    }
+  }
+  /* A second tab kept its own copy in memory and wrote it whole on its next
+     save, so whatever the first tab had saved since was gone. Another tab's
+     save fires 'storage' here: adopt it, so this tab's next edit starts from
+     it. A copy from a newer build is left alone. */
+  function adoptExternal(raw) {
+    if (!data) return false;
+    let next;
+    try { next = JSON.parse(raw); } catch (e) { return false; }
+    if (!next || !Array.isArray(next.transactions) || !Array.isArray(next.budget) || !Array.isArray(next.goals)) return false;
+    if ((+next.version || 0) !== DATA_VERSION) return false;
+    keepRecords(data, next);
+    data = next;
+    wireRothGoalLinks(data);
+    document.dispatchEvent(new CustomEvent('cf:external'));
+    return true;
+  }
+  window.addEventListener('storage', e => {
+    if (e.key === KEY && e.newValue && e.storageArea === localStorage) adoptExternal(e.newValue);
+  });
   function corruptBackupPreserved() { return corruptPreserved || !!localStorage.getItem(KEY + '.corrupt'); }
   function discardCorrupt() { localStorage.removeItem(KEY + '.corrupt'); corruptPreserved = false; }
   function corruptRaw() { return localStorage.getItem(KEY + '.corrupt'); }
@@ -284,7 +321,7 @@
       if (candidates.length) g.rothPerson = candidates.reduce((a, b) => b.length > a.length ? b : a);
     }
     wireRothGoalLinks(data);
-    if (v >= 15) return;
+    if (v >= DATA_VERSION) return;
     if (v < 2) {
       data.rules = data.rules || [];
       data.importBatches = data.importBatches || [];
@@ -356,7 +393,7 @@
     }
     // v15's rothPerson tagging/wireRothGoalLinks() above is already applied
     // unconditionally, same reasoning as reminders/wedding above.
-    data.version = 16;
+    data.version = DATA_VERSION;
     save();
   }
   function save() {
@@ -379,7 +416,10 @@
      no way back short of a reload. */
   function replace(next) {
     if (!next || !Array.isArray(next.transactions) || !Array.isArray(next.budget) || !Array.isArray(next.goals)) {
-      throw new Error('Invalid state payload');
+      throw new Error("That file isn't a Household Finance backup");
+    }
+    if (+next.version > DATA_VERSION) {
+      throw new Error('That backup was saved by a newer version of the app. Close and reopen the app to update, then try again');
     }
     const prev = data;
     data = next;
@@ -393,7 +433,7 @@
   function emptyState() {
     const now = new Date();
     return {
-      version: 9, lastUpdated: now.toISOString(), needsExport: false,
+      version: DATA_VERSION, lastUpdated: now.toISOString(), needsExport: false,
       rules: [], importBatches: [], closes: {},
       reminders: { enabled: false, daysAhead: 3, log: {}, insightsEnabled: false, insightLog: {} },
       accounts: [], snapshots: {}, planned: [],

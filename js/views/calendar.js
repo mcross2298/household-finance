@@ -67,7 +67,7 @@
             <span class="card-note">bills check off automatically when the transaction posts · paydays are marked</span></div>
           ${dayKeys.length ? dayKeys.map(day => `
             <div class="cal-day">
-              <div class="cal-day-chip${day === new Date().toISOString().slice(0, 10) ? ' today' : ''}">
+              <div class="cal-day-chip${day === Store.localIso() ? ' today' : ''}">
                 <span class="cal-day-num">${+day.slice(8)}</span>
                 <span class="cal-day-dow">${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(day + 'T00:00:00').getDay()]}</span>
               </div>
@@ -112,7 +112,7 @@
         <section class="card">
           <div class="card-head"><h2>Month-end close</h2></div>
           ${lastCheck.closed
-            ? `<p class="help">${UI.icon("check")} ${S.fmtMonth(last)} was closed on ${S.fmtDate(S.data.closes[last].closedAt.slice(0, 10))}.</p>
+            ? `<p class="help">${UI.icon("check")} ${S.fmtMonth(last)} was closed on ${S.fmtDate(Store.localDay(S.data.closes[last].closedAt))}.</p>
                <div class="btn-row"><button class="btn" id="close-view">View ${S.fmtMonth(last)} summary</button></div>`
             : `<p class="help">Put ${S.fmtMonth(last)} to bed: confirm everything's imported and categorized,
                check the bills posted, update goal balances, export your CSV — then get the month's report card.</p>
@@ -178,7 +178,7 @@
     if (b.type !== 'Fixed') return;
     const st = S.budgetLineStatus(S.thisMonth());
     if (st[b.id] && st[b.id].posted) { App.toast(b.name + ' is already posted'); return; }
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(due || '') ? due : new Date().toISOString().slice(0, 10);
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(due || '') ? due : Store.localIso();
     S.data.transactions.push({
       id: S.uid(), date, category: b.category, description: b.name,
       amount: +b.monthly || 0, who: b.section, account: 'Auto-posted',
@@ -199,7 +199,7 @@
     const [y, mo] = month.split('-').map(Number);
     const firstDow = new Date(y, mo - 1, 1).getDay();
     const max = Math.max(1, ...Object.values(dayTotals));
-    const today = new Date().toISOString().slice(0, 10);
+    const today = Store.localIso();
     const cells = [];
     for (let i = 0; i < firstDow; i++) cells.push('<div class="heatmap-cell empty" aria-hidden="true"></div>');
     for (let d = 1; d <= dim; d++) {
@@ -432,7 +432,7 @@
             <tr><td>Transactions</td><td class="num">${s.txCount}</td></tr>
             ${s.prev ? `<tr><td>vs ${S.fmtMonth(s.prev)}</td><td class="num">${s.spent === s.prevSpent ? 'even'
               : (s.spent > s.prevSpent ? '<span class="neg">+' : '<span class="pos">−') + S.fmt$(Math.abs(s.spent - s.prevSpent), 0) + '</span>'}</td></tr>` : ''}
-            ${s.closed ? `<tr><td>Closed</td><td class="num">${S.fmtDate(s.closed.closedAt.slice(0, 10))}</td></tr>` : ''}
+            ${s.closed ? `<tr><td>Closed</td><td class="num">${S.fmtDate(Store.localDay(s.closed.closedAt))}</td></tr>` : ''}
           </tbody>
         </table>
         ${rolled.length ? `

@@ -6,7 +6,7 @@
   Views.backup = function (root) {
     const S = Store;
     const n = S.data.transactions.length;
-    const stamp = () => new Date().toISOString().slice(0, 10);
+    const stamp = () => Store.localIso();
     const issues = S.integrityCheck();
     const persisted = S.storagePersisted();
 
@@ -114,7 +114,8 @@
         App.confirmDialog('Restore backup',
           `Replace everything on this device with the backup (${next.transactions.length} transactions, last updated ${next.lastUpdated ? new Date(next.lastUpdated).toLocaleDateString() : 'unknown'})?`,
           'Restore', () => {
-            S.replace(next); App.render(); App.toast('Backup restored');
+            try { S.replace(next); } catch (err) { return App.toast(err.message, 'warn'); }
+            App.render(); App.toast('Backup restored');
           });
       };
       reader.readAsText(f);

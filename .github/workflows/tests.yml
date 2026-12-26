@@ -81,8 +81,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
       - name: Check sw.js SHELL precaches every script index.html loads
+        # On a PR, also fail when a precached file changed but CACHE wasn't
+        # raised: installed apps would never see the change.
+        env:
+          SW_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
         run: node scripts/check-sw-shell.mjs

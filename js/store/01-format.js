@@ -5,7 +5,10 @@
   const fmt$ = (n, dec) => {
     if (n == null || isNaN(n)) return '—';
     const d = dec == null ? (Math.abs(n) >= 1000 ? 0 : 2) : dec;
-    return (n < 0 ? '−$' : '$') + Math.abs(n).toLocaleString('en-US',
+    // The sign is read after rounding: 0.30 - 0.10 - 0.20 lands a hair below
+    // zero and used to print −$0.00.
+    const shown = Math.round(Math.abs(n) * Math.pow(10, d));
+    return (n < 0 && shown > 0 ? '−$' : '$') + Math.abs(n).toLocaleString('en-US',
       { minimumFractionDigits: d, maximumFractionDigits: d });
   };
   const fmtPct = (x, dec) => (x == null || isNaN(x)) ? '—'
@@ -28,9 +31,26 @@
     const m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
     if (!m) return null;
     let y = +m[3]; if (y < 100) y += 2000;
-    return y + '-' + String(+m[1]).padStart(2, '0') + '-' + String(+m[2]).padStart(2, '0');
+    const iso = y + '-' + String(+m[1]).padStart(2, '0') + '-' + String(+m[2]).padStart(2, '0');
+    return realDay(iso) ? iso : null;
   }
-  const thisMonth = () => new Date().toISOString().slice(0, 7);
+  /* A day the calendar has: "13/09/2026" and Feb 30 are neither. */
+  function realDay(iso) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+    return !!m && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= new Date(+m[1], +m[2], 0).getDate();
+  }
+  /* A calendar date as the household reads it, from the device's own clock.
+     toISOString() is UTC: from the evening in the Americas it is already
+     tomorrow, so every "today" and "this month" taken from it ran ahead. */
+  function localIso(d = new Date()) {
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  /* The household's own day for a stored timestamp. */
+  function localDay(at) {
+    const s = String(at || ''), d = new Date(s);
+    return s.length <= 10 || isNaN(d) ? s.slice(0, 10) : localIso(d);
+  }
+  const thisMonth = () => localIso().slice(0, 7);
   /* Adds `months` calendar months to `date`, clamping to the target month's
      last valid day instead of overflowing into the month after it — the
      naive `d.setMonth(d.getMonth() + n)` rolls Jan 31 + 1 month into early

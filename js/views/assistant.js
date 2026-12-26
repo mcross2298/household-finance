@@ -27,7 +27,7 @@
     const dow = (d.getDay() + 6) % 7; // 0 = Monday
     const monday = new Date(d);
     monday.setDate(d.getDate() - dow);
-    return monday.toISOString().slice(0, 10);
+    return Store.localIso(monday);
   }
 
   function buildContext() {

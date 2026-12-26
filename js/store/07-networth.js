@@ -56,7 +56,7 @@
       interest = Math.max(0, P * (months - 1) + remaining * (1 + i) - B);
     }
     const d = addMonths(new Date(), months);
-    return { months, date: d.toISOString().slice(0, 10), interest, balance: B };
+    return { months, date: localIso(d), interest, balance: B };
   }
 
   /* Conservative/Base/Aggressive payoff comparison for one debt: minimum payment,
@@ -100,7 +100,7 @@
       let date = null;
       if (monthsMax != null) {
         const d = addMonths(new Date(), monthsMax);
-        date = d.toISOString().slice(0, 10);
+        date = localIso(d);
       }
       return {
         key: s.key, label: s.label, extraTotal,
@@ -176,7 +176,7 @@
       }
     }
     const d = addMonths(new Date(), months);
-    return { months, interest, date: d.toISOString().slice(0, 10), order };
+    return { months, interest, date: localIso(d), order };
   }
   /* Side-by-side snowball vs. avalanche, with a shared extra-payment pool so
      the comparison is apples-to-apples: same total dollars, different order. */

@@ -90,7 +90,7 @@
               <li class="batch-row">
                 <div class="batch-main">
                   <span class="batch-name">${App.esc(b.source)}</span>
-                  <span class="batch-meta">${Store.fmtDate(b.ts.slice(0, 10))} · ${b.txIds.length} transaction${b.txIds.length === 1 ? '' : 's'}</span>
+                  <span class="batch-meta">${Store.fmtDate(Store.localDay(b.ts))} · ${b.txIds.length} transaction${b.txIds.length === 1 ? '' : 's'}</span>
                 </div>
                 <button class="btn ghost sm" data-undo="${b.id}">Undo</button>
               </li>`).join('')}
@@ -308,20 +308,36 @@
     });
   }
 
+  /* Rows arrive with the file's own signs. Money in is never turned into a
+     charge: a refund is kept negative, and a payment, pay or a transfer is
+     left unticked, since none of those is spending. */
+  function orientAmounts(rows) {
+    const flip = Store.spendingIsNegative(rows);
+    for (const p of rows) {
+      if (p.amount === '') continue;
+      const spent = flip ? -p.amount : p.amount;
+      p.amount = Math.round(Math.abs(spent) * 100) / 100;
+      if (spent >= 0) continue;
+      if (Store.handMoneyIn(p.description) === 'not-spending') { p.include = false; p.moneyIn = true; continue; }
+      p.amount = -p.amount;
+      p.refund = true;
+    }
+    return rows;
+  }
+
   function buildPending(dataRows, map) {
     const get = (r, f) => map[f] >= 0 ? (r[map[f]] || '').trim() : '';
     pending = dataRows.map(r => {
       const rawDate = get(r, 'date');
-      const iso = /^\d{4}-\d{2}-\d{2}/.test(rawDate) ? rawDate.slice(0, 10) : Store.isoFromUs(rawDate);
-      let amount = parseFloat(get(r, 'amount').replace(/[$,()]/g, ''));
-      if (/\(.*\)/.test(get(r, 'amount'))) amount = -amount;
+      const iso = /^\d{4}-\d{2}-\d{2}/.test(rawDate) ? (Store.realDay(rawDate.slice(0, 10)) ? rawDate.slice(0, 10) : '') : Store.isoFromUs(rawDate);
+      const amount = Store.statementAmount(get(r, 'amount'));
       const cat = get(r, 'category');
       const who = get(r, 'who');
       return {
         include: true,
         date: iso || '',
         description: get(r, 'description'),
-        amount: isNaN(amount) ? '' : Math.abs(Math.round(amount * 100) / 100),
+        amount: isNaN(amount) ? '' : Math.round(amount * 100) / 100,
         category: Store.CATEGORIES.includes(cat) ? cat : (cat ? '' : ''),
         catFromSource: Store.CATEGORIES.includes(cat),
         rawCategory: cat,
@@ -331,6 +347,7 @@
         notes: get(r, 'notes')
       };
     }).filter(p => p.date || p.description || p.amount !== '');
+    orientAmounts(pending);
     if (!pending.length) { pending = null; App.toast('No usable rows found', 'warn'); }
     else {
       whoTouched = pending.some(p => p.whoFromSource);
@@ -393,7 +410,7 @@
       }
       App.toast('Reading PDF…');
       const buf = await file.arrayBuffer();
-      const doc = await window.pdfjsLib.getDocument({ data: buf }).promise;
+      const doc = await window.pdfjsLib.getDocument({ data: buf, isEvalSupported: false }).promise;
       const lines = [];
       for (let p = 1; p <= doc.numPages; p++) {
         const page = await doc.getPage(p);
@@ -431,10 +448,9 @@
 
   /* Heuristic: a transaction line starts with (or contains) a date and ends with an amount. */
   function extractTxLines(lines) {
-    const year = new Date().getFullYear();
     const out = [];
     const dateRe = /(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](\d{2,4}))?/;
-    const amtRe = /-?\(?\$?\s?(\d{1,3}(?:,\d{3})*|\d+)\.(\d{2})\)?/g;
+    const amtRe = /-?\(?\$?\s?(\d{1,3}(?:,\d{3})*|\d+)\.(\d{2})\)?(?:-(?!\d)|\s?CR\b)?/g;
     const skipRe = /balance|payment due|minimum|apr|interest charged|fees charged|total|previous|available credit|statement/i;
     for (const line of lines) {
       const dm = line.match(dateRe);
@@ -444,20 +460,18 @@
       while ((m2 = amtRe.exec(line)) !== null) last = m2;
       amtRe.lastIndex = 0;
       if (!last) continue;
-      const amount = parseFloat(last[0].replace(/[$,()\s]/g, ''));
+      const amount = Store.statementAmount(last[0]);
       if (!amount || Math.abs(amount) > 100000) continue;
-      let y = dm[3] ? +dm[3] : year;
-      if (y < 100) y += 2000;
-      const iso = y + '-' + String(+dm[1]).padStart(2, '0') + '-' + String(+dm[2]).padStart(2, '0');
+      const iso = dm[3] ? Store.isoFromUs(dm[0]) || '' : Store.yearlessDate(dm[1], dm[2]);
       let desc = line.slice(dm.index + dm[0].length, line.lastIndexOf(last[0])).trim();
       desc = desc.replace(dateRe, '').replace(/\s+/g, ' ').trim(); // second (posted) date, if any
       out.push({
         include: true, date: iso, description: desc,
-        amount: Math.abs(amount), category: '',
+        amount, category: '',
         who: 'Shared', account: '', notes: ''
       });
     }
-    return out;
+    return orientAmounts(out);
   }
 
   /* ---------- review step ---------- */
@@ -525,7 +539,9 @@
                       ${p.category ? '' : `<option value="" selected>${App.esc(p.rawCategory || 'pick')} — needs a category</option>`}
                       ${App.options(Store.CATEGORIES, p.category)}</select></td>
                     <td><select class="select slim" data-i="${i}" data-f="who">${App.options(Store.WHO, p.who)}</select></td>
-                    <td>${p.auto ? `<span class="pill auto" title="${p.auto === 'rule' ? 'Filled from a learned rule' : 'Matched a recurring budget line'}">auto</span>` : ''}
+                    <td>${p.refund ? '<span class="pill auto" title="Money back: kept negative, so it lowers what this category spent">refund</span>' : ''}
+                        ${p.moneyIn ? '<span class="pill warn" title="A payment, deposit or transfer, not spending. Tick it only if it really is a charge">money in</span>' : ''}
+                        ${p.auto ? `<span class="pill auto" title="${p.auto === 'rule' ? 'Filled from a learned rule' : 'Matched a recurring budget line'}">auto</span>` : ''}
                         ${p.suggested ? '<span class="pill warn" title="Similar to a merchant you\'ve categorized before — double-check">suggested</span>' : ''}
                         ${dup ? '<span class="pill warn" title="A transaction with this amount at a similar merchant already exists nearby, or this recurring bill already has a matching transaction this month">dup</span>' : ''}
                         ${bad ? '<span class="pill bad">fix</span>' : ''}</td>
@@ -543,6 +559,8 @@
              Rows marked <span class="pill auto">auto</span> were categorized for you — from a learned rule or a matching budget line.
              <span class="pill warn">suggested</span> rows are a best guess from a similar merchant you've categorized before — worth a second look before importing.
              <span class="pill warn">dup</span> rows look like an existing transaction (same amount, similar merchant, nearby date) or a recurring bill already posted this month — uncheck them unless they're real repeats.
+             <span class="pill auto">refund</span> rows are money back and stay negative.
+             <span class="pill warn">money in</span> rows are payments, deposits or transfers, left unticked because they aren't spending.
              <span class="pill bad">fix</span> rows are missing a valid date, amount, or category and will be skipped.</p>
         </section>
       </div>`;
@@ -552,7 +570,7 @@
         const p = pending[+inp.dataset.i];
         const f = inp.dataset.f;
         if (f === 'include') p.include = inp.checked;
-        else if (f === 'amount') p.amount = inp.value === '' ? '' : Math.abs(parseFloat(inp.value) || 0);
+        else if (f === 'amount') p.amount = inp.value === '' ? '' : (p.refund ? -1 : 1) * Math.abs(parseFloat(inp.value) || 0);
         else p[f] = inp.value;
         if (f === 'who') whoTouched = true;
         if (f === 'include' || f === 'category' || f === 'date' || f === 'amount' || f === 'who') App.render();

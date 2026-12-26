@@ -259,7 +259,8 @@
       </div>`;
     root.querySelector('#lock-restore-cancel').addEventListener('click', () => renderForgotView(root, opts));
     root.querySelector('#lock-restore-confirm').addEventListener('click', () => {
-      Store.replace(next);
+      try { Store.replace(next); }
+      catch (err) { root.querySelector('.lock-sub').textContent = err.message + '.'; return; }
       disable();
       opts.onUnlock();
     });

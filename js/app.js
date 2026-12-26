@@ -155,7 +155,7 @@
   /* Shared by the Backup screen's export button and the "export is behind" banner
      nudge shown on other screens after edits/imports. */
   function exportTransactionsCSV() {
-    download('household-finance-transactions-' + new Date().toISOString().slice(0, 10) + '.csv',
+    download('household-finance-transactions-' + Store.localIso() + '.csv',
       Store.exportCSV(), 'text/csv');
     Store.markExported();
     toast('CSV exported');
@@ -518,6 +518,17 @@
       }, 200);
     };
   })());
+  /* Another tab saved and js/store/00-state.js adopted its copy: show it here.
+     A field being typed in is left alone until it loses focus. */
+  document.addEventListener('cf:external', () => {
+    if (window.Lock && Lock.isLocked()) return;
+    const a = document.activeElement, view = document.getElementById('view');
+    if (a && view.contains(a) && a.matches('input:not([type=checkbox]):not([type=radio]), textarea, select')) {
+      a.addEventListener('blur', () => setTimeout(render, 0), { once: true });
+      return;
+    }
+    render();
+  });
   function boot() {
     const autoPosted = Store.autoPostDueBills();
     render();

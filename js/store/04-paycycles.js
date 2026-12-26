@@ -3,9 +3,11 @@
 
   /* ---------- pay cycles ---------- */
   /* Paydays for one member within a given month, derived from their pay-cycle
-     anchor (a known past/future payday) walked forward by frequency. Weekly/
-     biweekly step in fixed-day increments from the anchor; semimonthly/monthly
-     repeat on the anchor's day-of-month each month (capped like dueDay is). */
+     anchor (a known past/future payday) walked both ways by frequency: a
+     household that enters its NEXT payday still had paydays before it.
+     Weekly/biweekly step in fixed-day increments from the anchor; semimonthly/
+     monthly repeat on the anchor's day-of-month each month (capped like dueDay
+     is). */
   function paydaysInMonth(person, ym) {
     const pc = data.payCycles && data.payCycles[person];
     if (!pc || !pc.anchor) return [];
@@ -13,18 +15,24 @@
     const dim = daysInMonth(ym);
     if (freq === 'monthly' || freq === 'semimonthly') {
       const anchorDay = +pc.anchor.slice(8, 10);
-      const days = freq === 'monthly' ? [Math.min(anchorDay, dim)]
-        : [...new Set([Math.min(anchorDay, dim), Math.min(anchorDay + 15, dim)])].sort((a, b) => a - b);
+      let days;
+      if (freq === 'monthly') days = [Math.min(anchorDay, dim)];
+      else {
+        /* Two paydays every month: the anchor names one of the pair, whichever
+           half it falls in. The 15th, or the last day of the month, is the
+           common "15th and last day" pair. */
+        const first = anchorDay > 15 ? anchorDay - 15 : anchorDay;
+        const anchorIsLast = anchorDay === daysInMonth(pc.anchor.slice(0, 7));
+        days = first === 15 || anchorIsLast ? [15, dim] : [first, Math.min(first + 15, dim)];
+      }
       return days.map(d => ym + '-' + String(d).padStart(2, '0'));
     }
-    const stepMs = (freq === 'weekly' ? 7 : 14) * 86400000;
-    const start = new Date(ym + '-01T00:00:00');
-    const end = new Date(ym + '-' + String(dim).padStart(2, '0') + 'T00:00:00');
-    let d = new Date(pc.anchor + 'T00:00:00');
-    if (d > end) return [];
-    while (d < start) d = new Date(d.getTime() + stepMs);
+    const step = freq === 'weekly' ? 7 : 14;
+    const from = ym + '-01', to = ym + '-' + String(dim).padStart(2, '0');
+    let d = pc.anchor;
+    while (d > from) d = addDays(d, -step);
     const out = [];
-    while (d <= end) { out.push(d.toISOString().slice(0, 10)); d = new Date(d.getTime() + stepMs); }
+    for (; d <= to; d = addDays(d, step)) if (d >= from) out.push(d);
     return out;
   }
   /* Every payday in the month across the whole household, tagged by who it's for. */

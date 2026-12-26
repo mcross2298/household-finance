@@ -20,12 +20,56 @@
     }
     row.push(field);
     if (row.some(f => f !== '')) rows.push(row);
-    return rows;
+    // Undo csvEscape()'s formula guard, so an export reads back as written.
+    return rows.map(r => r.map(f => /^'[=+\-@\t\r]/.test(f) ? f.slice(1) : f));
   }
   function csvEscape(v) {
     v = String(v == null ? '' : v);
+    // A cell opening with = + - or @ runs as a formula in a spreadsheet, and a
+    // merchant's name is text someone else chose. Plain numbers are left alone.
+    if (/^[=+\-@\t\r]/.test(v) && !/^[+-]?\d+(\.\d+)?$/.test(v)) v = "'" + v;
     return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
   }
+  /* ---------- which way money moved on an imported statement ---------- */
+  /* Exports disagree about signs: some write a purchase positive, some
+     negative. A payment the card thanks you for, or pay, says which sign is
+     money in; without one, purchases outnumber everything else on any real
+     statement, so whichever sign most rows carry is spending. */
+  const SURELY_IN = /payment\b.*thank you|thank you\b.*payment|payment received|payroll|direct dep/i;
+  function spendingIsNegative(rows) {
+    const live = (rows || []).filter(p => +p.amount);
+    const sure = live.filter(p => SURELY_IN.test(String(p.description || '')));
+    if (sure.length && sure.every(p => (p.amount > 0) === (sure[0].amount > 0))) return sure[0].amount > 0;
+    const neg = live.filter(p => p.amount < 0).length;
+    if (neg * 2 === live.length) {
+      const sum = live.filter(p => handMoneyIn(p.description) === 'refund').reduce((s, p) => s + +p.amount, 0);
+      if (sum) return sum < 0;
+    }
+    return neg > live.length - neg;
+  }
+  /* An amount as a statement prints it: "(20.00)", "20.00-" and "20.00 CR"
+     are all the other sign. NaN when it isn't one. */
+  function statementAmount(text) {
+    const s = String(text == null ? '' : text).trim().replace(/[\u2212\u2013]/g, '-');
+    const n = parseFloat(s.replace(/[$,()\s]/g, ''));
+    return n > 0 && (/\(.*\)/.test(s) || /-$/.test(s) || /\d\s*CR\.?$/i.test(s)) ? -n : n;
+  }
+  /* What a money-in row is. A card payment, pay, a deposit, interest, a
+     rewards credit or a person-to-person move is not spending; anything else
+     is taken as a refund. */
+  const NOT_SPENDING_IN = /\b(payment|autopay|thank you|epay|transfer|xfer|deposit|payroll|direct dep|salary|interest|dividend|zelle|venmo|cash ?out|rewards?|cash ?back|statement credit)\b/i;
+  function handMoneyIn(description) {
+    return NOT_SPENDING_IN.test(String(description || '')) ? 'not-spending' : 'refund';
+  }
+  /* A statement line with no year is the latest such day that isn't ahead of
+     today: "12/28" read in January is last December, not next. */
+  function yearlessDate(month, day, today) {
+    today = today || localIso();
+    const at = y => y + '-' + String(+month).padStart(2, '0') + '-' + String(+day).padStart(2, '0');
+    const y = +today.slice(0, 4), iso = at(y) > addDays(today, 3) ? at(y - 1) : at(y);
+    return realDay(iso) ? iso : '';
+  }
+
   /* Fixed CSV schema — column order documented in the README. A split
      transaction (see applySplit()) is exported as one row per split — the
      spreadsheet sees the real per-category amounts — rather than adding a
@@ -319,10 +363,15 @@
     const month = ym || thisMonth();
     const attributed = new Map(); // line id -> { sum, tx }
     const unmatched = [];
-    for (const t of txInMonth(month)) {
-      const line = matchBudgetLine(t);
+    for (const t of txInMonth(month).flatMap(spendPieces)) {
+      // A split charge finds its bill whole; a part filed under another
+      // category than the everyday line its name matched goes by category.
+      let line = matchBudgetLine(t.splitOf || t);
+      if (line && t.splitOf && line.type === 'Discretionary' && line.category !== t.category) line = null;
+      // Money back never marks a bill paid.
+      if (line && line.type === 'Fixed' && (+t.amount || 0) <= 0) line = null;
       if (!line) { unmatched.push(t); continue; }
-      const a = attributed.get(line.id) || { sum: 0, tx: t };
+      const a = attributed.get(line.id) || { sum: 0, tx: t.splitOf || t };
       a.sum += (+t.amount || 0);
       attributed.set(line.id, a);
     }
@@ -368,7 +417,7 @@
     const byKey = {};
     for (const t of data.transactions) {
       const key = merchantKey(t.description);
-      if (!key) continue;
+      if (!key || !((+t.amount || 0) > 0)) continue; // a refund isn't a charge that repeats
       (byKey[key] = byKey[key] || []).push({ date: t.date, amount: +t.amount || 0 });
     }
     const today = todayIso();
