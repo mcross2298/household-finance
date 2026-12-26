@@ -106,8 +106,8 @@
       <p class="help">Currently ${Store.fmt$(g.saved, 0)} of ${Store.fmt$(g.target, 0)}.</p>
       <div class="btn-row"><button class="btn gold" id="f-go">Add</button></div>`);
     m.el.querySelector('#f-go').addEventListener('click', () => {
-      const amt = parseFloat(m.el.querySelector('#f-amt').value);
-      if (isNaN(amt)) return App.toast('Enter an amount', 'warn');
+      const amt = App.readAmount(m.el.querySelector('#f-amt'), 'Amount', { min: -Infinity });
+      if (amt === undefined) return;
       g.saved = Math.max(0, Math.round(((+g.saved || 0) + amt) * 100) / 100);
       Store.save(); m.close(); App.render(); App.toast('Updated ' + g.name);
     });
@@ -132,12 +132,14 @@
     q('#g-save').addEventListener('click', () => {
       const name = q('#g-name').value.trim();
       if (!name) return App.toast('Name the goal', 'warn');
-      const next = {
-        id: isNew ? Store.uid() : g.id, name,
-        target: Math.max(0, parseFloat(q('#g-target').value) || 0),
-        saved: Math.max(0, parseFloat(q('#g-saved').value) || 0),
-        monthly: Math.max(0, parseFloat(q('#g-monthly').value) || 0)
-      };
+      const optional = isNew ? { blank: 0 } : {};
+      const target = App.readAmount(q('#g-target'), 'Target');
+      if (target === undefined) return;
+      const saved = App.readAmount(q('#g-saved'), 'Already saved', optional);
+      if (saved === undefined) return;
+      const monthly = App.readAmount(q('#g-monthly'), 'Monthly contribution', optional);
+      if (monthly === undefined) return;
+      const next = { id: isNew ? Store.uid() : g.id, name, target, saved, monthly };
       if (q('#g-house').checked) {
         Store.data.goals.forEach(x => delete x.isHouse); // only one goal feeds the House Plan
         next.isHouse = true;

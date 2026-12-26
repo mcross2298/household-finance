@@ -1,6 +1,6 @@
 # Catching up with Cross-Household-
 
-**Started December 26, 2026 · Status: wave 1 built, waves 2–5 open**
+**Started December 26, 2026 · Status: waves 1 and 2 built, waves 3–5 open**
 
 This repo mirrors the generic parts of the private `Cross-Household-` app. The
 last change that landed in both was the round-ended donut, **November 11, 2026
@@ -44,19 +44,27 @@ click-through covers it.
 One rule changed on purpose: a test used to require *no* paydays before the
 anchor. It now requires them.
 
-## Wave 2: the app itself holds up
+## Wave 2: the app itself holds up (built)
 
-| Item | Status |
+`scripts/check-app-shell.mjs` drives each of these in a browser. Run against
+this repo as it was before the catch-up, it fails.
+
+| Was | Now |
 |---|---|
-| "Update ready, reload" prompt, checked on return to the app. Until then an installed app can sit on an old version | Confirmed |
-| A screen that throws leaves the previous screen up with no message. Add a Try again / Repair card | Confirmed |
-| PIN attempts reset on reload and pause for only 10 seconds. Back off longer, and remember | Confirmed |
-| Restore and reset can't be undone. Keep a copy, with Undo | Confirmed |
-| Try a backup before replacing anything, and name what is damaged | Check first |
-| The lock covers the app before Face ID answers and when it leaves the screen; a link tapped while locked opens after unlock | Check first |
-| Money boxes save blank or odd input as 0. One shared reader that says what is wrong | Confirmed in code |
-| Messages read aloud by screen readers; long ones stay longer | Confirmed in code |
-| CSV opens in Excel with accents intact; print and PDF fixes | Check first |
+| An installed app could sit on an old version with nothing said | It checks each time you come back, and offers Reload |
+| A screen that failed left the last one up | It says so, with Try again, Repair app and Download backup. Repair is on Export & Backup too |
+| Reloading reset the PIN attempts, and the wait was always 10 seconds | Tries and waits are remembered, and each wait doubles, up to an hour |
+| Turning the lock off needed no PIN | It needs the PIN |
+| After the app sat idle, its figures showed until Face ID answered, and stayed on screen while you were away | The lock is there at once, and leaving the app covers it |
+| A link opened while locked was dropped | It opens after unlock |
+| Restore, reset and start fresh couldn't be undone | Each keeps the data it replaced until you discard it. Only the last one is kept |
+| A damaged backup could be restored | It is tried on a copy first, and refused with what is damaged |
+| A cleared or mistyped money box saved 0 | It says what is wrong and keeps the old amount |
+| Messages weren't read out, and long ones vanished in 2.6 seconds | They are, and longer ones stay up to 10 seconds |
+| Excel could garble accents in the CSV; a dark look printed dark | The file says it is UTF-8; print is always light |
+
+The other repo's PDF fixes were tried here and changed nothing in the exported
+text, so they were left out.
 
 ## Wave 3: the money screens
 
@@ -103,7 +111,7 @@ and accounts never come here.
 
 ## Staying in step
 
-1. A wave is one pull request here, with its tests.
+1. Each wave ships with its tests. Waves 1 and 2 share pull request #44.
 2. After it merges, refresh the baseline in `Cross-Household-` against this
    repo's `main` and reword the notes it settles. That repo's `sync-drift`
    check fails until this is done.

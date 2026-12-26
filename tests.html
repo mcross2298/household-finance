@@ -22,6 +22,7 @@
   <!-- Isolate: stash real data, run against a fresh demo seed, restore afterwards. -->
   <script>
     window.__realData = localStorage.getItem('householdFinance.v1');
+    window.__realCopy = localStorage.getItem('householdFinance.v1.prerestore');
     localStorage.removeItem('householdFinance.v1');
   </script>
   <script src="js/store/00-state.js"></script>
@@ -715,6 +716,38 @@
       let msg = ''; try { S.replace(newer); } catch (e) { msg = e.message; }
       t('a backup from a newer app is refused and nothing changes', /newer version/.test(msg) && S.data.version === 16, msg);
 
+      const copy = () => JSON.parse(JSON.stringify(saved));
+      const disk = () => localStorage.getItem('householdFinance.v1');
+      const why = edit => { const b = copy(); edit(b); return S.checkBackup(b); };
+      const diskWas = disk();
+      t('a good backup passes its trial run', S.checkBackup(copy()) === null, String(S.checkBackup(copy())));
+      t('a damaged backup is refused, naming what is damaged',
+        /^transaction 2 of/.test(why(b => { b.transactions[1] = null; })) && /^account 1 of/.test(why(b => { b.accounts[0] = 7; }))
+        && /goals are damaged|isn't a/.test(why(b => { b.goals = {}; })) && why(b => { b.house = null; b.incomes = null; }) === 'part of it is damaged');
+      t('trying a backup writes nothing to the device', disk() === diskWas);
+      const small = copy(); small.transactions = small.transactions.slice(0, 1);
+      const had = S.data.transactions.length;
+      S.restoreBackup(small);
+      const kept = S.preRestoreCopy();
+      t('a restore keeps what it replaced', S.data.transactions.length === 1 && kept && kept.transactions === had && kept.why === 'restore');
+      let threw = false; try { S.restoreBackup({ transactions: [null], budget: [], goals: [] }); } catch (e) { threw = true; }
+      t('a refused restore leaves the earlier kept copy alone', threw && S.preRestoreCopy().transactions === had && S.data.transactions.length === 1);
+      S.undoRestore();
+      t('Undo puts it back and uses up the copy', S.data.transactions.length === had && S.preRestoreCopy() === null);
+      S.startFreshKeepingCopy();
+      t('a fresh start can be undone too', S.data.transactions.length === 0 && S.preRestoreCopy().why === 'fresh');
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k, v) {
+        if (k === 'householdFinance.v1' && localStorage.getItem('householdFinance.v1.prerestore')) throw new DOMException('full', 'QuotaExceededError');
+        return setItem.call(this, k, v);
+      };
+      S.data.members[0] = 'Still saved'; S.save();
+      Storage.prototype.setItem = setItem;
+      t('a full device drops the kept copy before it drops a save', JSON.parse(disk()).members[0] === 'Still saved' && S.preRestoreCopy() === null);
+      t('a CSV that starts with a byte-order mark reads its first column', S.parseCSV('\uFEFFDate,Amount\n')[0][0] === 'Date');
+
+      S.replace(copy());
+
       const held = S.data.goals[0], other = JSON.parse(JSON.stringify(S.data));
       other.goals[0].name = 'Renamed in the other tab';
       window.dispatchEvent(new StorageEvent('storage', { key: 'householdFinance.v1', newValue: JSON.stringify(other), storageArea: localStorage }));
@@ -739,6 +772,8 @@
       document.getElementById('summary').innerHTML = '<span class="fail">Test run crashed: ' + e.message + '</span>';
     } finally {
       // ALWAYS restore the user's real data, even if a test throws
+      if (window.__realCopy) localStorage.setItem('householdFinance.v1.prerestore', window.__realCopy);
+      else localStorage.removeItem('householdFinance.v1.prerestore');
       if (window.__realData) localStorage.setItem('householdFinance.v1', window.__realData);
       else localStorage.removeItem('householdFinance.v1');
     }

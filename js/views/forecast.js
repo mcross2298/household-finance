@@ -219,9 +219,10 @@
     const g = id => m.el.querySelector(id);
     g('#pl-save').addEventListener('click', () => {
       const name = g('#pl-name').value.trim();
-      const amount = parseFloat(g('#pl-amount').value);
       if (!name) return App.toast('Name it', 'warn');
-      if (isNaN(amount) || amount <= 0) return App.toast('Enter an amount', 'warn');
+      const amount = App.readAmount(g('#pl-amount'), 'Amount');
+      if (amount === undefined) return;
+      if (amount <= 0) return App.toast('Enter an amount', 'warn');
       const next = { id: isNew ? S.uid() : p.id, name, month: g('#pl-month').value, amount: Math.round(amount) };
       if (isNew) S.data.planned.push(next); else Object.assign(p, next);
       S.save(); m.close(); App.render(); App.toast('Saved — forecast updated');

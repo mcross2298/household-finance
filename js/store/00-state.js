@@ -396,10 +396,21 @@
     data.version = DATA_VERSION;
     save();
   }
+  /* Set while a candidate file is tried: migrate() saves as it goes, and a
+     file that fails later must leave nothing behind on the device. */
+  let staging = false;
   function save() {
+    if (staging) return;
     data.lastUpdated = new Date().toISOString();
     try {
-      localStorage.setItem(KEY, JSON.stringify(data));
+      const raw = JSON.stringify(data);
+      try { localStorage.setItem(KEY, raw); }
+      catch (e) {
+        // The copy kept for Undo gives up its room before today's data does.
+        if (!localStorage.getItem(PRE_RESTORE)) throw e;
+        localStorage.removeItem(PRE_RESTORE);
+        localStorage.setItem(KEY, raw);
+      }
     } catch (e) {
       // Quota exceeded: keep working from memory, but tell the user their
       // changes aren't persisting so they can export before closing the tab.
@@ -415,17 +426,73 @@
      second, so a throw here left the store holding the corrupt object with
      no way back short of a reload. */
   function replace(next) {
-    if (!next || !Array.isArray(next.transactions) || !Array.isArray(next.budget) || !Array.isArray(next.goals)) {
-      throw new Error("That file isn't a Household Finance backup");
-    }
-    if (+next.version > DATA_VERSION) {
-      throw new Error('That backup was saved by a newer version of the app. Close and reopen the app to update, then try again');
-    }
+    const why = checkBackup(next);
+    if (why) throw new Error(`That backup can't be restored: ${why}`);
     const prev = data;
     data = next;
-    try { migrate(); } catch (e) { data = prev; throw e; }
+    staging = true;
+    try { migrate(); } catch (e) { data = prev; throw e; } finally { staging = false; }
     save();
   }
+  /* Why a file can't be restored, in plain words, or null when it can. The
+     file is upgraded and the main figures worked out on a copy, so one that
+     would stop the app from opening is refused before anything changes. */
+  function checkBackup(next) {
+    if (!next || !Array.isArray(next.transactions) || !Array.isArray(next.budget) || !Array.isArray(next.goals)) {
+      return "it isn't a Household Finance backup";
+    }
+    if (+next.version > DATA_VERSION) return 'it was saved by a newer version of the app. Close the app, reopen it to update, then try again';
+    const names = { transactions: 'transaction', budget: 'budget line', goals: 'goal', accounts: 'account', planned: 'planned expense' };
+    for (const k of Object.keys(names)) {
+      if (next[k] == null) continue;
+      if (!Array.isArray(next[k])) return `its ${names[k]}s are damaged`;
+      const bad = next[k].findIndex(x => !x || typeof x !== 'object' || Array.isArray(x) || (k === 'transactions' && typeof x.date !== 'string'));
+      if (bad >= 0) return `${names[k]} ${bad + 1} of ${next[k].length} is damaged`;
+    }
+    const prev = data;
+    staging = true;
+    try {
+      data = JSON.parse(JSON.stringify(next));
+      migrate();
+      insights(); forecast(12); netWorthSeries(); integrityCheck(); monthSchedule(thisMonth());
+      return null;
+    } catch (e) {
+      console.warn('That backup failed its trial run.', e);
+      return 'part of it is damaged';
+    } finally { data = prev; staging = false; }
+  }
+  /* A restore, a reset or a fresh start keeps what it replaced, so a wrong tap
+     is one tap from undone. False means the device had no room for the copy
+     and the caller downloads it instead. */
+  const PRE_RESTORE = KEY + '.prerestore';
+  function restoreBackup(next) { return replaceKeepingCopy('restore', () => replace(next)); }
+  function resetKeepingCopy() { return replaceKeepingCopy('reset', reset); }
+  function startFreshKeepingCopy() { return replaceKeepingCopy('fresh', startFresh); }
+  function replaceKeepingCopy(why, apply) {
+    const earlier = localStorage.getItem(PRE_RESTORE);
+    try { localStorage.setItem(PRE_RESTORE, JSON.stringify({ ts: new Date().toISOString(), why, data })); }
+    catch (e) { localStorage.removeItem(PRE_RESTORE); }
+    try { apply(); }
+    catch (e) {
+      if (earlier) localStorage.setItem(PRE_RESTORE, earlier); else localStorage.removeItem(PRE_RESTORE);
+      throw e;
+    }
+    return !!localStorage.getItem(PRE_RESTORE);
+  }
+  function preRestoreCopy() {
+    try {
+      const c = JSON.parse(localStorage.getItem(PRE_RESTORE));
+      return c && c.data ? { ts: c.ts, why: c.why, transactions: (c.data.transactions || []).length } : null;
+    } catch (e) { return null; }
+  }
+  function undoRestore() {
+    replace(JSON.parse(localStorage.getItem(PRE_RESTORE)).data);
+    localStorage.removeItem(PRE_RESTORE);
+  }
+  function preRestoreRaw() {
+    try { return JSON.stringify(JSON.parse(localStorage.getItem(PRE_RESTORE)).data, null, 2); } catch (e) { return ''; }
+  }
+  function discardPreRestore() { localStorage.removeItem(PRE_RESTORE); }
 
   /* A blank-but-valid household for "Start fresh": one placeholder member, no
      budget/transactions/goals/accounts, planning scaffolds zeroed. Everything the

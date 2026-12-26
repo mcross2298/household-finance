@@ -250,10 +250,10 @@
       g('#tx-amount').focus();
     }));
     g('#tx-save').addEventListener('click', () => {
-      const amount = parseFloat(g('#tx-amount').value);
       const date = g('#tx-date').value;
       if (!date) return App.toast('Pick a date', 'warn');
-      if (isNaN(amount)) return App.toast('Enter an amount', 'warn');
+      const amount = App.readAmount(g('#tx-amount'), 'Amount', { min: -Infinity });
+      if (amount === undefined) return;
       let splitParts = null;
       const splitPanel = !isNew && g('#tx-split-panel');
       if (splitPanel && !splitPanel.hidden) {

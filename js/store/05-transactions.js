@@ -3,6 +3,7 @@
 
   /* ---------- CSV ---------- */
   function parseCSV(text) {
+    text = String(text || '').replace(/^\uFEFF/, '');
     const rows = []; let row = [], field = '', inQ = false;
     for (let i = 0; i < text.length; i++) {
       const ch = text[i];

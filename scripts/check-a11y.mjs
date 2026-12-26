@@ -82,6 +82,7 @@ for (const theme of ['light', 'dark']) {
     const skip = await page.$('[data-act=skip]');
     if (skip) { await skip.click(); await page.waitForTimeout(100); }
 
+    if (await page.$('#screen-failed')) failures.push(`[js] #/${route} could not open`);
     const found = await page.evaluate(() => {
       const px = s => { const m = String(s).match(/rgba?\(([^)]+)\)/); if (!m) return null;
         const q = m[1].split(',').map(parseFloat); return [q[0], q[1], q[2], q.length > 3 ? q[3] : 1]; };

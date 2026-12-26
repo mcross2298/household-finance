@@ -7,6 +7,8 @@
     get data() { return data; },
     members, addMember, renameMember, removeMember,
     load, save, reset, replace, startFresh,
+    checkBackup, restoreBackup, resetKeepingCopy, startFreshKeepingCopy,
+    preRestoreCopy, undoRestore, preRestoreRaw, discardPreRestore,
     touchTransactions, needsExport, markExported,
     fmt$, fmtPct, fmtDate, fmtMonth, usDate, isoFromUs, realDay, localIso, localDay, thisMonth, addMonths, MONTHS,
     budgetTotal, incomeTotal, surplus, savingsRate,

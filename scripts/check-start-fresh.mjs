@@ -101,6 +101,7 @@ expectEqual('house.scenarios', after.house.scenarios, []);
 const LEAK_RE = /\bundefined\b|\bNaN\b|\[object Object\]/;
 for (const route of routes) {
   await page.goto(`http://localhost:${PORT}/index.html#/${route}`, { waitUntil: 'networkidle' });
+  if (await page.$('#screen-failed')) failures.push(`${route}: the screen could not open on the fresh household`);
   const overflowX = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
   if (overflowX) failures.push(`${route}: horizontal overflow on the fresh single-member household`);
   const bodyText = await page.evaluate(() => document.getElementById('view').innerText);

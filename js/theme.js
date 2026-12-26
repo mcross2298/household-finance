@@ -31,6 +31,17 @@
     applyIcon();
   }
 
+  // Paper is white, so a dark look prints in its light colors.
+  let beforePrint = null;
+  window.addEventListener('beforeprint', () => {
+    beforePrint = document.documentElement.getAttribute('data-theme');
+    document.documentElement.setAttribute('data-theme', 'light');
+  });
+  window.addEventListener('afterprint', () => {
+    if (beforePrint) document.documentElement.setAttribute('data-theme', beforePrint);
+    else document.documentElement.removeAttribute('data-theme');
+  });
+
   document.querySelectorAll('.theme-toggle').forEach(btn => btn.addEventListener('click', toggle));
   mq.addEventListener('change', applyIcon);
   applyIcon();
