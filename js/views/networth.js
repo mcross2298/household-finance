@@ -11,6 +11,12 @@
     const S = Store;
     const series = S.netWorthSeries();
     const latest = series.length ? series[series.length - 1] : null;
+    const typed = Object.keys(S.data.snapshots).sort().pop();
+    const isNew = latest && latest.addedCount && Math.round(latest.added);
+    const heldNote = ['Checking', 'Savings'].map(type => {
+      const list = S.data.accounts.filter(a => a.kind === 'asset' && a.type === type), main = S.flowAccount(type);
+      return list.length < 2 || !main ? '' : `${type === 'Checking' ? 'Pay and bills are' : 'The monthly deposit is'} estimated on ${App.esc(main.name)}; other ${type.toLowerCase()} accounts hold their last figure.`;
+    }).filter(Boolean).join(' ');
     const month = S.thisMonth();
     const hasThisMonth = !!S.data.snapshots[month];
     const assets = S.data.accounts.filter(a => a.kind === 'asset');
@@ -34,7 +40,7 @@
       return `<li class="acct-row${est ? ' acct-estimated' : ''}" data-acct="${a.id}" role="button" tabindex="0">
         <div class="acct-main">
           <span class="acct-name">${App.esc(a.name)}${est ? ' <span class="pill plain acct-est-pill">est.</span>' : ''}</span>
-          <span class="acct-meta">${App.esc(a.type)} · ${a.owner}${a.kind === 'debt' && a.payment ? ' · ' + S.fmt$(a.payment, 0) + '/mo' : ''}${a.rate != null ? ' · ' + a.rate + '%' : ''}</span>
+          <span class="acct-meta">${App.esc(a.type)} · ${a.owner}${a.kind === 'debt' && a.payment ? ' · ' + S.fmt$(a.payment, 0) + '/mo' : ''}${a.rate != null ? ' · ' + a.rate + '%' : a.kind === 'debt' ? ' · no APR' : ''}</span>
         </div>
         ${est ? `<button class="btn ghost sm acct-confirm" data-confirm="${a.id}" data-confirm-amt="${est.balance}">Confirm</button>` : ''}
         <b class="${est ? 'acct-est-value' : (a.kind === 'debt' && value > 0 ? 'neg' : '')}">${figure}</b>
@@ -45,24 +51,26 @@
       const extra = +extraPay[a.id] || 0;
       const rate = refiRate[a.id] != null ? +refiRate[a.id] : (+a.rate || 0);
       const now = S.debtPayoff(a, 0);
-      const w = S.debtPayoff(a, extra, rate);
+      const w = S.debtPayoff(a, extra, refiRate[a.id]);
       if (now.balance == null) return '';
       if (now.balance <= 0) return `<div class="payoff"><b>${App.esc(a.name)}</b><span class="pill good">paid off 🎉</span></div>`;
-      const line = now.months == null
-        ? '<span class="neg">payment doesn\'t cover interest — check rate/payment</span>'
-        : `${now.months} mo → <b>${S.fmtDate(now.date)}</b>${a.rate ? ' · ' + S.fmt$(now.interest, 0) + ' interest left' : ''}`;
-      const rateChanged = Math.abs(rate - (+a.rate || 0)) >= 0.01;
+      const line = now.noPayment ? '<span class="neg">no monthly payment on file</span>'
+        : now.months == null ? '<span class="neg">payment doesn\'t cover interest — check rate/payment</span>'
+        : now.noRate ? `at least ${now.months} mo → <b>${S.fmtDate(now.date)}</b> or later · interest unknown until you add its APR`
+        : `${now.months} mo → <b>${S.fmtDate(now.date)}</b> · ${S.fmt$(now.interest, 0)} interest left`;
+      const rateChanged = refiRate[a.id] != null && (now.noRate || Math.abs(rate - (+a.rate || 0)) >= 0.01);
       const changed = extra > 0 || rateChanged;
-      const whatIfLabel = [extra > 0 ? '+' + S.fmt$(extra, 0) + '/mo' : '', rateChanged ? 'refi to ' + rate + '%' : ''].filter(Boolean).join(' · ');
-      const whatIf = changed && w.months != null && now.months != null
-        ? `<div class="payoff-whatif">${whatIfLabel} → ${w.months} mo (<b class="pos">${now.months - w.months} sooner</b>, saves ${S.fmt$(now.interest - w.interest, 0)})</div>` : '';
+      const whatIfLabel = [extra > 0 ? '+' + S.fmt$(extra, 0) + '/mo' : '', rateChanged ? (now.noRate ? 'at ' : 'refi to ') + rate + '%' : ''].filter(Boolean).join(' · ');
+      const whatIf = !changed || w.months == null || now.months == null ? ''
+        : rateChanged && now.noRate ? `<div class="payoff-whatif">${whatIfLabel} → ${w.months} mo · ${S.fmt$(w.interest, 0)} interest</div>`
+        : `<div class="payoff-whatif">${whatIfLabel} → ${w.months} mo (<b class="pos">${now.months - w.months} sooner</b>${now.noRate ? '' : ', saves ' + S.fmt$(now.interest - w.interest, 0)})</div>`;
       return `<div class="payoff">
         <div class="payoff-head"><b>${App.esc(a.name)}</b><span>${S.fmt$(now.balance, 0)}</span></div>
         <div class="payoff-line">${line}</div>
         <label class="payoff-slider">Extra <b>${S.fmt$(extra, 0)}</b>/mo
           <input type="range" min="0" max="500" step="25" value="${extra}" data-extra="${a.id}">
         </label>
-        <label class="payoff-slider">Refi rate <b>${rate}%</b> <span class="muted">(now ${a.rate == null ? 'no rate on file' : a.rate + '%'})</span>
+        <label class="payoff-slider">${now.noRate ? `Try an APR <b>${refiRate[a.id] == null ? '—' : rate + '%'}</b> <span class="muted">(none on file)</span>` : `Refi rate <b>${rate}%</b> <span class="muted">(now ${a.rate}%)</span>`}
           <input type="range" min="0" max="15" step="0.25" value="${rate}" data-refi="${a.id}">
         </label>
         ${whatIf}
@@ -80,8 +88,10 @@
           ${UI.stat('Net worth', latest ? S.fmt$(latest.net, 0) : '—')}
           ${UI.stat('Assets', latest ? S.fmt$(latest.assets, 0) : '—')}
           ${UI.stat('Debts', latest ? S.fmt$(latest.debts, 0) : '—')}
-          ${UI.stat('Updated', latest ? S.fmtMonth(latest.ym) : 'never')}
+          ${UI.stat('Updated', typed ? S.fmtMonth(typed) : 'never')}
         </section>
+        ${latest && latest.estimated ? `<p class="help" id="nw-est">Today's figure, with ${latest.estimated} account${latest.estimated === 1 ? '' : 's'} estimated since ${latest.estimated === 1 ? 'its' : 'their'} last balance.</p>` : ''}
+        ${isNew ? `<p class="help" id="nw-new">${latest.addedCount === 1 ? 'One account has its' : latest.addedCount + ' accounts have their'} first balance on file this month, so ${latest.added < 0 ? '−' : '+'}${S.fmt$(Math.abs(latest.added), 0)} of the change is the record starting, not money ${latest.added < 0 ? 'lost' : 'gained'}.</p>` : ''}
 
         <section class="card">
           <div class="card-head"><h2>Trend</h2><span class="card-note">one snapshot a month is plenty</span></div>
@@ -94,6 +104,7 @@
             <div class="card-head"><h2>Assets</h2><span class="card-note">tap to edit</span></div>
             <ul class="acct-list">${assets.map(acctRow).join('')}</ul>
             <div class="btn-row"><button class="btn gold" id="acct-add-asset">${UI.icon("plus")}Add asset</button></div>
+            ${heldNote ? `<p class="help">${heldNote}</p>` : ''}
           </section>
           <section class="card">
             <div class="card-head"><h2>Debts</h2><span class="card-note">tap to edit</span></div>
@@ -104,7 +115,7 @@
 
         <section class="card">
           <div class="card-head"><h2>Debt payoff</h2><a class="card-link" href="#/debt">Full payoff plan →</a></div>
-          ${debts.some(d => (S.latestBalance(d.id) || 0) > 0)
+          ${debts.some(d => (S.currentBalance(d.id) || 0) > 0)
             ? debts.map(payoffCard).join('')
             : '<p class="empty">Add debt balances in a snapshot and payoff dates appear here.</p>'}
           <p class="help">Sliders are what-ifs — nothing changes until you actually raise the payment with your lender/bank. For side-by-side Conservative/Base/Aggressive strategies across every debt, see the <a href="#/debt">Debt Payoff Plan</a>.</p>
@@ -180,16 +191,21 @@
         S.saveSnapshot(month, balances);
         App.render(); App.toast('Snapshot saved — net worth updated');
       };
-      const mismatches = Object.keys(balances).map(id => {
-        const r = S.reconcileAccount(id, balances[id], month);
-        if (!r || r.matched || r.expected == null) return null;
-        const a = S.data.accounts.find(x => x.id === id);
-        return Object.assign({ acctName: a ? a.name : 'Account' }, r);
-      }).filter(Boolean);
       m.close();
-      if (mismatches.length) reconcileWarningModal(mismatches, commit);
-      else commit();
+      checkThenSave(balances, commit);
     });
+  }
+  /* The second look every typed balance gets, from either sheet. */
+  function checkThenSave(balances, commit) {
+    const S = Store;
+    const mismatches = Object.keys(balances).map(id => {
+      const r = S.reconcileAccount(id, balances[id], S.thisMonth());
+      if (!r || r.matched || r.expected == null) return null;
+      const a = S.data.accounts.find(x => x.id === id);
+      return Object.assign({ acctName: a ? a.name : 'Account' }, r);
+    }).filter(Boolean);
+    if (mismatches.length) reconcileWarningModal(mismatches, commit);
+    else commit();
   }
 
   /* Statement Reconciliation: shown only when a typed-in balance disagrees
@@ -222,10 +238,14 @@
   function acctModal(a, kind) {
     const isNew = !a;
     const v = a || { name: '', kind, type: kind === 'debt' ? 'Loan' : 'Checking', owner: 'Shared', payment: '', rate: '' };
+    const month = Store.thisMonth();
+    const typed = isNew ? null : (Store.data.snapshots[month] || {})[a.id];
+    const shows = isNew ? null : Store.currentBalance(a.id);
     const types = kind === 'debt' ? Store.DEBT_TYPES : ['Checking', 'Savings', 'Investment', 'Other'];
     const m = App.modal((isNew ? 'Add ' : 'Edit ') + (kind === 'debt' ? 'debt' : 'asset'), `
       <div class="form-grid">
         <label class="span2">Name<input class="input" id="ac-name" value="${App.esc(v.name)}" placeholder="${kind === 'debt' ? 'e.g. Car Loan' : 'e.g. HYSA'}"></label>
+        <label class="span2">${kind === 'debt' ? 'Balance owed' : 'Balance'} today ($)<input class="input" type="number" step="0.01" min="0" id="ac-balance" value="${typed == null ? '' : typed}" placeholder="${shows == null ? 'what it shows now' : shows}"></label>
         <label>Type<select class="select" id="ac-type">${App.options(types, v.type)}</select></label>
         <label>Owner<select class="select" id="ac-owner">${App.options(Store.WHO, v.owner)}</select></label>
         ${kind === 'debt' ? `
@@ -244,13 +264,20 @@
       if (payment === undefined) return;
       const rate = kind === 'debt' ? App.readAmount(g('#ac-rate'), 'APR', { blank: null }) : 0;
       if (rate === undefined) return;
+      const balance = App.readAmount(g('#ac-balance'), 'Balance', { blank: null });
+      if (balance === undefined) return;
       const next = {
         id: isNew ? Store.uid() : a.id, name, kind,
         type: g('#ac-type').value, owner: g('#ac-owner').value,
         payment, rate
       };
       if (isNew) Store.data.accounts.push(next); else Object.assign(a, next);
-      Store.save(); m.close(); App.render(); App.toast('Saved');
+      Store.save(); m.close(); App.render();
+      if (balance === null || balance === typed) return App.toast('Saved');
+      checkThenSave({ [next.id]: balance }, () => {
+        Store.saveSnapshot(month, { [next.id]: balance });
+        App.render(); App.toast('Saved — net worth updated');
+      });
     });
     if (!isNew) g('#ac-del').addEventListener('click', () => {
       App.confirmDialog('Delete account', `Remove “${App.esc(a.name)}” from the registry? Its past snapshots stay in your data.`, 'Delete', () => {

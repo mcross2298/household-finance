@@ -16,17 +16,34 @@
   function latestBalance(accountId) {
     return balanceAt(accountId, '9999-12');
   }
-  /* Net worth per snapshot month: assets − debts, balances carried forward. */
+  /* What an account holds today: this month's typed figure, or the estimate
+     its row on Net Worth shows. */
+  function currentBalance(accountId) {
+    const est = estimatedBalance(accountId);
+    return est ? est.balance : latestBalance(accountId);
+  }
+  /* Net worth per month: assets − debts, balances carried forward. This month
+     is always today's figure, so the headline is the sum of the rows under it
+     rather than the last month someone saved. `estimated` counts the accounts
+     it guessed. `change` is the move since the month before, without `added`:
+     an account's first balance on file is the record starting, not a gain. */
   function netWorthSeries() {
-    const months = Object.keys(data.snapshots).sort();
-    return months.map(ym => {
-      let assets = 0, debts = 0;
+    const months = Object.keys(data.snapshots).sort(), now = thisMonth();
+    if (months.length && !data.snapshots[now]) { months.push(now); months.sort(); }
+    let before = null;
+    return months.map((ym, i) => {
+      let assets = 0, debts = 0, added = 0, addedCount = 0, estimated = 0;
       for (const a of data.accounts) {
-        const b = balanceAt(a.id, ym);
+        const b = ym === now ? currentBalance(a.id) : balanceAt(a.id, ym);
         if (b == null) continue;
         if (a.kind === 'debt') debts += b; else assets += b;
+        if (ym === now && estimatedBalance(a.id)) estimated++;
+        if (i && b && balanceAt(a.id, months[i - 1]) == null) { added += a.kind === 'debt' ? -b : b; addedCount++; }
       }
-      return { ym, assets, debts, net: assets - debts };
+      const net = assets - debts;
+      const point = { ym, assets, debts, net, added, addedCount, estimated, change: before == null ? null : net - before - added };
+      before = net;
+      return point;
     });
   }
   function saveSnapshot(ym, balances) {
@@ -35,19 +52,23 @@
   }
 
   /* Amortized payoff at a fixed monthly payment: months to zero, payoff date,
-     total interest. extra rides on top of the regular payment. */
+     total interest. extra rides on top of the regular payment. With no APR on
+     file the interest is unknown, not $0 (`noRate`), and the date is the
+     earliest it could be. */
+  function rateKnown(account) { return account.rate != null && account.rate !== ''; }
   function debtPayoff(account, extra, rateOverride) {
-    const B = latestBalance(account.id);
+    const B = currentBalance(account.id);
     const P = (+account.payment || 0) + (+extra || 0);
-    if (B == null || B <= 0) return { months: 0, date: null, interest: 0, balance: B };
-    if (P <= 0) return { months: null, date: null, interest: null, balance: B };
+    const noRate = rateOverride == null && !rateKnown(account);
+    if (B == null || B <= 0) return { months: 0, date: null, interest: 0, balance: B, noRate };
+    if (P <= 0) return { months: null, date: null, interest: null, balance: B, noRate, noPayment: true };
     const i = (rateOverride != null ? +rateOverride : (+account.rate || 0)) / 100 / 12;
     let months, interest;
     if (i === 0) {
       months = Math.ceil(B / P);
       interest = 0;
     } else if (P <= B * i) {
-      return { months: null, date: null, interest: null, balance: B }; // payment doesn't cover interest
+      return { months: null, date: null, interest: null, balance: B, noRate }; // payment doesn't cover interest
     } else {
       months = Math.ceil(-Math.log(1 - i * B / P) / Math.log(1 + i));
       // the last payment is partial — total paid = (n−1) full payments + payoff
@@ -56,7 +77,7 @@
       interest = Math.max(0, P * (months - 1) + remaining * (1 + i) - B);
     }
     const d = addMonths(new Date(), months);
-    return { months, date: localIso(d), interest, balance: B };
+    return { months, date: localIso(d), interest: noRate ? null : interest, balance: B, noRate };
   }
 
   /* Conservative/Base/Aggressive payoff comparison for one debt: minimum payment,
@@ -82,21 +103,24 @@
      debt silently erased a payoff date the others alone could answer. Now it's
      excluded from monthsMax/interestTotal and named in `excluded`, so the
      summary is a genuine partial answer instead of a false "unknown". Only
-     when EVERY debt is excluded does the summary itself read null. */
+     when EVERY debt is excluded does the summary itself read null.
+     A debt with no APR still counts toward the date, but its interest is
+     unknown: `noRate` names it, and the total covers the others only. */
   function debtStrategiesSummary() {
-    const debts = data.accounts.filter(a => a.kind === 'debt' && (latestBalance(a.id) || 0) > 0);
+    const debts = data.accounts.filter(a => a.kind === 'debt' && (currentBalance(a.id) || 0) > 0);
     const room = Math.max(0, surplus());
     return DEBT_STRATEGIES.map(s => {
       let extraTotal = 0, interestTotal = 0, monthsMax = null;
-      const excluded = [];
+      const excluded = [], noRate = [];
+      let rated = 0;
       debts.forEach(a => {
         const strat = debtStrategies(a).find(x => x.key === s.key);
         extraTotal += strat.extra;
         if (strat.months == null) { excluded.push(a.name); return; }
         monthsMax = monthsMax == null ? strat.months : Math.max(monthsMax, strat.months);
-        interestTotal += strat.interest || 0;
+        if (strat.noRate) noRate.push(a.name);
+        else { interestTotal += strat.interest; rated++; }
       });
-      const known = debts.length - excluded.length;
       let date = null;
       if (monthsMax != null) {
         const d = addMonths(new Date(), monthsMax);
@@ -104,9 +128,9 @@
       }
       return {
         key: s.key, label: s.label, extraTotal,
-        months: monthsMax, interest: known > 0 ? interestTotal : null, date,
+        months: monthsMax, interest: rated > 0 ? interestTotal : null, date,
         affordable: extraTotal <= room,
-        excluded
+        excluded, noRate
       };
     });
   }
@@ -124,10 +148,10 @@
      returned separately rather than given a guessed position, so nothing
      claims a rate-based order for a debt with no rate. */
   function debtPayoffOrder() {
-    const debts = data.accounts.filter(a => a.kind === 'debt' && (latestBalance(a.id) || 0) > 0);
-    const snowball = [...debts].sort((a, b) => (latestBalance(a.id) || 0) - (latestBalance(b.id) || 0));
-    const rated = debts.filter(a => a.rate != null);
-    const avalancheUnranked = debts.filter(a => a.rate == null);
+    const debts = data.accounts.filter(a => a.kind === 'debt' && (currentBalance(a.id) || 0) > 0);
+    const snowball = [...debts].sort((a, b) => (currentBalance(a.id) || 0) - (currentBalance(b.id) || 0));
+    const rated = debts.filter(rateKnown);
+    const avalancheUnranked = debts.filter(a => !rateKnown(a));
     const avalanche = [...rated].sort((a, b) => (+b.rate || 0) - (+a.rate || 0));
     return { snowball, avalanche, avalancheUnranked };
   }
@@ -151,10 +175,11 @@
      the same subtraction hands its unused minimum back into the pool too,
      which is the correct, slightly deeper version of the same rule. */
   function debtRollupPlan(orderedDebts, extra) {
+    const noRate = orderedDebts.filter(a => (currentBalance(a.id) || 0) > 0 && !rateKnown(a)).map(a => a.name);
     const items = orderedDebts
-      .map(a => ({ name: a.name, balance: latestBalance(a.id) || 0, rate: (+a.rate || 0) / 100 / 12, payment: +a.payment || 0 }))
+      .map(a => ({ name: a.name, balance: currentBalance(a.id) || 0, rate: (+a.rate || 0) / 100 / 12, payment: +a.payment || 0 }))
       .filter(x => x.balance > 0);
-    if (!items.length) return { months: 0, interest: 0, date: null, order: [] };
+    if (!items.length) return { months: 0, interest: 0, date: null, order: [], noRate };
     let months = 0, interest = 0, freed = 0;
     const order = [];
     const MAX_MONTHS = 600;
@@ -176,12 +201,12 @@
       }
     }
     const d = addMonths(new Date(), months);
-    return { months, interest, date: localIso(d), order };
+    return { months, interest, date: localIso(d), order, noRate };
   }
   /* Side-by-side snowball vs. avalanche, with a shared extra-payment pool so
      the comparison is apples-to-apples: same total dollars, different order. */
   function debtPayoffOrderComparison(extra) {
-    const debts = data.accounts.filter(a => a.kind === 'debt' && (latestBalance(a.id) || 0) > 0);
+    const debts = data.accounts.filter(a => a.kind === 'debt' && (currentBalance(a.id) || 0) > 0);
     if (debts.length < 2) return null;
     const order = debtPayoffOrder();
     return {
@@ -197,10 +222,10 @@
      budget, Roth contributions (money that leaves liquid for investment),
      and planned one-offs. Moving money into savings goals stays liquid
      (checking → HYSA), so goal contributions are context, not an outflow.
-     Factored out of forecast() so estimatedBalance() can roll a single
-     checking-type account forward by the exact same math instead of
-     re-deriving it — one definition of "what moves the liquid pool," not
-     two that can quietly drift apart. */
+     Factored out of forecast() so estimatedBalance() can roll the checking
+     account forward by the exact same math instead of re-deriving it — one
+     definition of "what moves the liquid pool," not two that can quietly
+     drift apart. */
   function liquidCashFlow(ym, rothMonthly, extraPlanned) {
     const planned = data.planned.reduce((s, p) =>
       s + (p.month === ym ? (+p.amount || 0) : 0), 0)
@@ -243,10 +268,7 @@
     const n = monthsAhead || 12;
     const start = data.accounts
       .filter(a => a.kind === 'asset' && (a.type === 'Checking' || a.type === 'Savings'))
-      .reduce((s, a) => {
-        const est = estimatedBalance(a.id);
-        return s + (est ? est.balance : (latestBalance(a.id) || 0));
-      }, 0);
+      .reduce((s, a) => s + (currentBalance(a.id) || 0), 0);
     const income = incomeTotal();
     const budget = budgetTotal();
     const rothMonthly = activeRothMonthly();
@@ -265,6 +287,21 @@
     return { start, income, budget, rothMonthly, months: out };
   }
 
+  /* The one account of a type that pay, bills and the savings deposit are
+     estimated on: the first with a balance on file, in the household's own
+     order. The money exists once, so every other account of that type holds
+     its last figure. Giving each of them the whole flow counted it twice. */
+  function flowAccount(type) {
+    return data.accounts.find(a => a.kind === 'asset' && a.type === type && latestBalance(a.id) != null) || null;
+  }
+  /* The savings deposit leaves checking on its way in. A budget line filed
+     under Savings has already taken that much out. */
+  function depositFromChecking() {
+    if (!flowAccount('Savings')) return 0;
+    const budgeted = data.budget.reduce((s, b) => s + (b.category === 'Savings' ? +b.monthly || 0 : 0), 0);
+    return Math.max(0, (+data.invest.hysa.deposit || 0) - budgeted);
+  }
+
   /* Roll a snapshot forward to estimate today's balance without a fresh
      manual entry — the monthly snapshot ritual becomes confirm-or-correct
      instead of typing every account from scratch. Returns null when there's
@@ -273,16 +310,16 @@
      recomputed on every call, same as everything else derived here.
        - Debt accounts amortize forward with the SAME math debtPayoff() runs
          to a payoff date, just walked partway instead of all the way to zero.
-       - The HYSA-type Savings account rolls forward by the paycheck engine's
-         own modeled monthly deposit, compounding at its middle ("base") APY
-         scenario — one specific number instead of the 3-scenario spread
-         hysaProjection() shows on the Investments screen.
-       - Other liquid (Checking) accounts roll forward by the same net
-         liquid-cash-flow model forecast() already walks 12 months at a time.
-         A household with more than one Checking account would have its net
-         flow attributed to whichever one is being estimated — the same
-         simplification forecast() already makes by pooling every
-         Checking/Savings balance into one starting figure.
+       - The first Savings account rolls forward by the monthly deposit set
+         on Investments, compounding at its middle ("base") APY scenario —
+         one specific number instead of the 3-scenario spread
+         hysaProjection() shows there.
+       - The first Checking account rolls forward by the same net
+         liquid-cash-flow model forecast() already walks 12 months at a time,
+         less that deposit, so checking and savings together move by exactly
+         what the forecast says they do, plus the interest.
+       - Any other Checking or Savings account holds its last figure
+         (flowAccount above).
        - Investment accounts (Roth, etc.) aren't estimated at all: a payroll
          deposit amount says nothing about market performance, so guessing
          here would be actively misleading rather than merely stale. */
@@ -306,6 +343,9 @@
       }
       return { balance: Math.round(bal * 100) / 100, since: lastYm, asOf: asOfYm };
     }
+    if ((acct.type === 'Savings' || acct.type === 'Checking') && flowAccount(acct.type) !== acct) {
+      return { balance: lastBal, since: lastYm, asOf: asOfYm, held: true };
+    }
     if (acct.type === 'Savings') {
       // This repo has no rule-based paycheck-split engine (see CLAUDE.md) —
       // the monthly deposit is a flat figure the household set directly on
@@ -322,10 +362,10 @@
       return { balance: Math.round(bal * 100) / 100, since: lastYm, asOf: asOfYm };
     }
     if (acct.type === 'Checking') {
-      const rothMonthly = activeRothMonthly();
+      const rothMonthly = activeRothMonthly(), toSavings = depositFromChecking();
       let bal = lastBal;
       for (let ym = nextMonth(lastYm); ym <= asOfYm; ym = nextMonth(ym)) {
-        bal += liquidCashFlow(ym, rothMonthly).delta;
+        bal += liquidCashFlow(ym, rothMonthly).delta - toSavings;
       }
       return { balance: Math.round(bal * 100) / 100, since: lastYm, asOf: asOfYm };
     }
@@ -360,6 +400,8 @@
           ? `Lower than the modeled ${fmt$(acct.payment, 0)}/mo payoff — an extra payment would explain it.`
           : `Higher than the modeled ${fmt$(acct.payment, 0)}/mo payoff — check for a missed or partial payment${
               acct.rate != null ? `, or whether the ${acct.rate}% rate on file is still current` : ', or add this debt’s APR — none is on file yet'}.`);
+      } else if ((acct.type === 'Savings' || acct.type === 'Checking') && flowAccount(acct.type) !== acct) {
+        causes.push(`The app moves pay, bills and deposits through ${flowAccount(acct.type).name} only, so it expected no change here.`);
       } else if (acct.type === 'Savings') {
         const apy = (data.invest.hysa.apys && data.invest.hysa.apys[1]) || 0;
         causes.push(diff > 0
@@ -373,7 +415,7 @@
             ? `Actual spending this month is running ${fmt$(spendDiff, 0)} over the ${fmt$(budgetTotal(), 0)} budgeted — that alone could cover the gap.`
             : `Actual spending this month is running ${fmt$(Math.abs(spendDiff), 0)} under the ${fmt$(budgetTotal(), 0)} budgeted.`);
         }
-        causes.push('The model pools every Checking/Savings account into one balance (the same simplification Forecast uses), so more than one liquid account will show some spread here regardless.');
+        causes.push('The model runs all pay and bills through this one account, so money moved to or from another account shows up here as a gap.');
       }
       if (!causes.length) causes.push('No specific cause stands out from what the app tracks — worth a quick look at recent transactions.');
     }

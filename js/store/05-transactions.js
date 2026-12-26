@@ -222,6 +222,94 @@
     return r;
   }
 
+  /* Teaching a merchant from one charge can also fix the earlier ones that
+     were filed the same wrong way. Only those: a charge at that merchant
+     filed some third way was somebody's choice and is left alone, as is a
+     branch with a rule of its own, a split, and a refund linked to its charge.
+     `was` is what the edited charge said before, `next` what it says now. */
+  function refilePreview(txId, was, next) {
+    const own = t => data.rules.some(r => r.match === merchantKey(t.description) && r.match !== merchantKey(next.description));
+    const cat = was.category !== next.category, who = was.who !== next.who;
+    if (!(cat || who)) return [];
+    return data.transactions.filter(t => t.id !== txId && !(t.splits && t.splits.length) && !t.refundOf
+      && sameMerchant(t.description, next.description) && !own(t) && t.category === was.category && (cat || t.who === was.who))
+      .map(t => ({ id: t.id, t, from: { category: t.category, who: t.who },
+        to: { category: next.category, who: who && t.who === was.who ? next.who : t.who } }))
+      .sort((a, b) => a.t.date < b.t.date ? 1 : a.t.date > b.t.date ? -1 : 0);
+  }
+  /* Moves them, and hands back what undoRefile() needs. The caller saves. */
+  function applyRefile(rows) {
+    const byId = new Map(data.transactions.map(t => [t.id, t]));
+    const done = rows.filter(r => byId.has(r.id));
+    for (const r of done) Object.assign(byId.get(r.id), r.to);
+    return done.map(r => ({ id: r.id, from: r.from, to: r.to }));
+  }
+  /* A charge changed again since is left as it now is. */
+  function undoRefile(rows) {
+    const byId = new Map(data.transactions.map(t => [t.id, t]));
+    let n = 0;
+    for (const r of rows || []) {
+      const t = byId.get(r.id);
+      if (!t || t.category !== r.to.category || t.who !== r.to.who || (t.splits && t.splits.length)) continue;
+      Object.assign(t, r.from);
+      n++;
+    }
+    touchTransactions(); save();
+    return n;
+  }
+
+  /* ---------- refunds ---------- */
+
+  function isRefund(t) { return !!t && (+t.amount || 0) < 0; }
+  /* The charge a refund gives money back for: the same merchant, up to 120
+     days earlier, with at least that much of it not refunded yet. The exact
+     amount wins, then the latest charge. A first word many shops share
+     ("The …") needs the second to match too. */
+  const REFUND_LOOKBACK_DAYS = 120;
+  const SHARED_FIRST = new Set(['THE', 'NEW', 'OLD', 'BIG', 'ONLINE', 'CARD', 'CREDIT', 'DEBIT', 'PURCHASE', 'MOBILE', 'PAYPAL', 'VENMO', 'ZELLE']);
+  function sameMerchant(a, b) {
+    const x = merchantKey(a), y = merchantKey(b);
+    if (!x || !y) return false;
+    const first = x.split(' ')[0];
+    return x === y || (first.length >= 3 && !SHARED_FIRST.has(first) && first === y.split(' ')[0]);
+  }
+  function refundOriginal(r, pool) {
+    pool = pool || data.transactions;
+    const want = Math.round(Math.abs(+r.amount || 0) * 100);
+    if (!want || !r.date) return null;
+    const back = {};
+    for (const t of pool) if (t !== r && t.refundOf) back[t.refundOf] = (back[t.refundOf] || 0) + Math.round(Math.abs(+t.amount || 0) * 100);
+    const of = t => Math.round((+t.amount || 0) * 100);
+    const fits = pool.filter(t => of(t) > 0 && t.date && t.date <= r.date && dayDiff(t.date, r.date) <= REFUND_LOOKBACK_DAYS
+      && sameMerchant(t.description, r.description) && of(t) - (back[t.id] || 0) >= want);
+    fits.sort((a, b) => ((of(b) === want) - (of(a) === want)) || (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+    return fits[0] || null;
+  }
+  /* Notes which charge a refund is for. `refundFiled` is set while the two are
+     filed alike, and only then does the refund follow its charge: one someone
+     filed elsewhere stays where they put it. */
+  function linkRefund(r) {
+    const orig = isRefund(r) && handMoneyIn(r.description) === 'refund' ? refundOriginal(r) : null;
+    if (!orig) { delete r.refundOf; delete r.refundFiled; return null; }
+    r.refundOf = orig.id;
+    if (r.category === orig.category) r.refundFiled = orig.category; else delete r.refundFiled;
+    return orig;
+  }
+  /* A refund goes where its charge goes: re-filing or splitting a charge used
+     to leave the money back in the old category. */
+  function followRefunds() {
+    const linked = data.transactions.filter(t => t.refundOf);
+    if (!linked.length) return;
+    const byId = new Map(data.transactions.map(t => [t.id, t]));
+    for (const r of linked) {
+      const orig = byId.get(r.refundOf);
+      if (!orig || !isRefund(r) || !((+orig.amount || 0) > 0)) { linkRefund(r); continue; }
+      if (!r.refundFiled) continue;
+      if (r.category !== r.refundFiled) { delete r.refundFiled; continue; }
+      r.category = r.refundFiled = orig.category;
+    }
+  }
+
   /* Same match semantics as ruleFor() (exact merchant key, else first-token
      fallback), but against an arbitrary draft rule instead of a saved one —
      lets the rule builder show what a rule WOULD match before it's saved.
@@ -419,7 +507,7 @@
     for (const t of data.transactions) {
       const key = merchantKey(t.description);
       if (!key || !((+t.amount || 0) > 0)) continue; // a refund isn't a charge that repeats
-      (byKey[key] = byKey[key] || []).push({ date: t.date, amount: +t.amount || 0 });
+      (byKey[key] = byKey[key] || []).push({ date: t.date, amount: +t.amount || 0, category: t.category });
     }
     const today = todayIso();
     const out = [];
@@ -458,7 +546,7 @@
         key, merchant: prettyMerchant(key), cadence, cadenceDays,
         expectedAmount, lastAmount: lastCharge.amount, lastDate: lastCharge.date,
         nextExpected: addDays(lastCharge.date, cadenceDays),
-        chargeCount: charges.length, status
+        chargeCount: charges.length, status, category: lastCharge.category
       });
     }
     return out.sort((a, b) => a.merchant < b.merchant ? -1 : (a.merchant > b.merchant ? 1 : 0));

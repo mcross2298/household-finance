@@ -10,11 +10,17 @@
   Views.debt = function (root) {
     const S = Store;
     const debts = S.data.accounts.filter(a => a.kind === 'debt');
-    const owed = debts.filter(a => (S.latestBalance(a.id) || 0) > 0);
+    const owed = debts.filter(a => (S.currentBalance(a.id) || 0) > 0);
     const summary = S.debtStrategiesSummary();
     const order = S.debtPayoffOrder();
     const comparison = S.debtPayoffOrderComparison(rollupExtra);
-    const totalBalance = owed.reduce((s, a) => s + (S.latestBalance(a.id) || 0), 0);
+    const totalBalance = owed.reduce((s, a) => s + (S.currentBalance(a.id) || 0), 0);
+    const noRate = summary[0].noRate, unpaid = summary[0].excluded;
+    const names = list => list.map(App.esc).join(', ');
+    const gaps = [
+      noRate.length ? `${names(noRate)} ${noRate.length === 1 ? 'has' : 'have'} no APR on file, so ${noRate.length === 1 ? 'its' : 'their'} interest isn't in these totals and the dates are the earliest possible.` : '',
+      unpaid.length ? `${names(unpaid)} ${unpaid.length === 1 ? 'has' : 'have'} no payment that clears ${unpaid.length === 1 ? 'it' : 'them'}, so ${unpaid.length === 1 ? 'it is' : 'they are'} left out of the dates.` : ''
+    ].filter(Boolean).join(' ');
     const totalMin = owed.reduce((s, a) => s + (+a.payment || 0), 0);
 
     root.innerHTML = `
@@ -33,6 +39,7 @@
 
         ${owed.length === 0 ? '<section class="card"><p class="empty">No debt balances yet. Add a snapshot on <a href="#/networth">Net Worth</a> and strategies appear here.</p></section>' : `
 
+        ${gaps ? `<div class="callout warn" id="debt-gaps">${gaps} Add what's missing on <a href="#/networth">Net Worth</a>.</div>` : ''}
         <div class="scenario-grid">
           ${summary.map(strategyCard).join('')}
         </div>
@@ -59,7 +66,7 @@
           <div class="two-col">
             <div>
               <b>Snowball</b> — smallest balance first, for momentum
-              <ol class="steps">${order.snowball.map((a, i) => `<li>${App.esc(a.name)} — ${S.fmt$(S.latestBalance(a.id) || 0, 0)}</li>`).join('')}</ol>
+              <ol class="steps">${order.snowball.map((a, i) => `<li>${App.esc(a.name)} — ${S.fmt$(S.currentBalance(a.id) || 0, 0)}</li>`).join('')}</ol>
             </div>
             <div>
               <b>Avalanche</b> — highest rate first, cheapest overall
@@ -102,7 +109,7 @@
       <div class="card-head"><h2>${label}</h2></div>
       <div class="sc-piti">${plan.months} mo<span>to debt-free</span></div>
       ${UI.scRow('Finish date', S.fmtDate(plan.date), 'strong')}
-      ${UI.scRow('Total interest', S.fmt$(plan.interest, 0))}
+      ${UI.scRow(plan.noRate.length ? 'Interest, where the APR is known' : 'Total interest', S.fmt$(plan.interest, 0))}
       ${UI.scRow('vs. the other order', (monthsDelta === 0 ? 'same finish' : monthsDelta > 0 ? monthsDelta + ' mo sooner' : Math.abs(monthsDelta) + ' mo slower')
         + (interestDelta !== 0 ? ' · ' + (interestDelta > 0 ? 'saves ' : 'costs ') + S.fmt$(Math.abs(interestDelta), 0) : ''))}
     </section>`;
@@ -116,8 +123,8 @@
         ${s.extraTotal > 0 ? `<span class="pill ${s.affordable ? 'good' : 'bad'}">${s.affordable ? 'Fits surplus' : 'Over surplus'}</span>` : ''}</div>
       <div class="sc-piti">${s.months != null ? s.months + ' mo' : '—'}<span>to debt-free</span></div>
       ${UI.scRow('Extra payment', extraNote)}
-      ${UI.scRow('Interest remaining', s.interest != null ? S.fmt$(s.interest, 0) : '—')}
-      ${UI.scRow('Payoff date', s.date ? S.fmtDate(s.date) : 'payment doesn\'t cover interest', 'strong')}
+      ${UI.scRow(s.noRate.length && s.interest != null ? 'Interest, where the APR is known' : 'Interest remaining', s.interest != null ? S.fmt$(s.interest, 0) : s.noRate.length ? 'unknown, no APR on file' : '—')}
+      ${UI.scRow('Payoff date', s.date ? S.fmtDate(s.date) + (s.noRate.length ? ' or later' : '') : 'no payment clears these yet', 'strong')}
     </section>`;
   }
 
@@ -125,10 +132,10 @@
     const S = Store;
     const strategies = S.debtStrategies(a);
     return `<tr>
-      <td>${App.esc(a.name)}<div class="acct-meta">${App.esc(a.type)}${a.rate != null ? ' · ' + a.rate + '%' : ''}</div></td>
-      <td class="num">${S.fmt$(S.latestBalance(a.id) || 0, 0)}</td>
+      <td>${App.esc(a.name)}<div class="acct-meta">${App.esc(a.type)}${a.rate != null ? ' · ' + a.rate + '%' : ' · no APR'}</div></td>
+      <td class="num">${S.fmt$(S.currentBalance(a.id) || 0, 0)}</td>
       <td class="num">${S.fmt$(a.payment || 0, 0)}</td>
-      ${strategies.map(s => `<td class="num">${s.months != null ? s.months + ' mo' : '—'}${s.interest != null ? '<div class="acct-meta">' + S.fmt$(s.interest, 0) + ' int.</div>' : ''}</td>`).join('')}
+      ${strategies.map(s => `<td class="num">${s.months != null ? s.months + ' mo' : '—'}${s.interest != null ? '<div class="acct-meta">' + S.fmt$(s.interest, 0) + ' int.</div>' : s.noRate && s.months ? '<div class="acct-meta">at least</div>' : ''}</td>`).join('')}
     </tr>`;
   }
 })();

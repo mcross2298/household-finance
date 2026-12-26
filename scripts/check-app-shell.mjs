@@ -1,6 +1,6 @@
 /* Drives the parts of the app that hold it together rather than its money:
    the lock, a screen that fails, restore and undo, a new version arriving,
-   the money boxes, export and print. Each needs a real browser, so none can
+   the money boxes, the money screens' own controls, export and print. Each needs a real browser, so none can
    live in tests.html.
 
    Usage: node scripts/check-app-shell.mjs
@@ -213,6 +213,54 @@ await Promise.all([
     ok('money boxes: a refused amount goes back to what is saved', +(await page.inputValue('#hysa-bal')) === await page.evaluate(() => Store.data.invest.hysa.balance));
   }),
 
+  scene('money screens', {}, async page => {
+    await open(page, '#/networth');
+    /* Last month's balances, one debt with no APR, a second checking account. */
+    await page.evaluate(() => {
+      const S = Store, d = S.data, now = S.thisMonth(), last = S.prevMonth(now);
+      d.snapshots = { [last]: d.snapshots[now] };
+      const a = d.accounts.find(x => x.type === 'Loan'); a.rate = null; a.name = 'Unrated Loan';
+      d.accounts.push({ id: 'second', name: 'Second Checking', kind: 'asset', type: 'Checking', owner: 'Shared', payment: 0, rate: null });
+      d.snapshots[last].second = 500;
+      d.transactions = [
+        { id: 'old', date: last + '-05', category: 'Other', description: 'ZZMART 01', amount: 20, who: 'Shared', account: '', notes: '' },
+        { id: 'cur', date: now + '-01', category: 'Other', description: 'ZZMART 02', amount: 30, who: 'Shared', account: '', notes: '' }];
+      S.save(); App.render();
+    });
+    const rows = await page.evaluate(() => Store.data.accounts.reduce((s, a) => s + (a.kind === 'debt' ? -1 : 1) * Store.currentBalance(a.id), 0));
+    const head = () => page.evaluate(() => document.querySelector('.stat-band').innerText);
+    ok('net worth: the headline is the sum of the rows', (await head()).includes(await page.evaluate(n => Store.fmt$(n, 0), rows)), await head());
+    ok('net worth: it says how much is estimated', /accounts estimated/.test(await page.textContent('#nw-est')));
+    ok('net worth: a debt with no APR never claims an interest figure', /at least \d+ mo/.test(await page.evaluate(() => [...document.querySelectorAll('.payoff')].find(p => /Unrated/.test(p.innerText)).innerText)));
+    await page.click('[data-acct="second"]');
+    await page.fill('#ac-balance', '750'); await page.click('#ac-save');
+    ok('account sheet: a balance that differs gets the second look', !!(await page.$('#recon-save')));
+    await page.click('#recon-save');
+    ok('account sheet: the balance is saved to this month', await page.evaluate(() => Store.data.snapshots[Store.thisMonth()].second) === 750);
+    await open(page, '#/debt');
+    ok('debt: the plan names what it can\'t know', /Unrated Loan has no APR/.test(await page.textContent('#debt-gaps')));
+    await open(page, '#/calendar');
+    const name = await page.evaluate(() => Store.fmtMonth(Store.monthToClose()));
+    ok('calendar: closing asks for the open month', (await page.textContent('#close-run')).includes(name));
+    await open(page, '#/transactions?month=' + await page.evaluate(() => Store.thisMonth()));
+    await page.click('[data-tx="cur"]');
+    await page.selectOption('#tx-cat', 'Groceries');
+    ok('remember: it lists the earlier charge it would move', /ZZMART 01/.test(await page.textContent('#tx-refile-box')));
+    await page.click('#tx-save');
+    const old = () => page.evaluate(() => Store.data.transactions.find(t => t.id === 'old').category);
+    ok('remember: the earlier charge moves', await old() === 'Groceries', await old());
+    await page.click('.toast-action');
+    ok('remember: Undo puts it back', await old() === 'Other', await old());
+    await open(page, '#/import');
+    await page.setInputFiles('#file-input', { name: 's.csv', mimeType: 'text/csv', buffer: Buffer.from(
+      await page.evaluate(() => { const [y, m] = Store.thisMonth().split('-'); return `Date,Description,Amount\n${m}/01/${y},SHOP A,10\n${m}/01/${y},SHOP B,11\n${m}/02/${y},ZZMART 02,-30\n`; })) });
+    await page.waitForSelector('#rev-commit');
+    ok('import: a refund is filed with its charge', await page.evaluate(() => [...document.querySelectorAll('.rev-table tr')].find(r => r.querySelector('[data-f=description]')?.value.includes('ZZMART')).querySelector('[data-f=category]').value) === 'Groceries');
+    await page.click('#rev-commit');
+    await page.waitForFunction(() => Store.data.transactions.some(t => t.refundOf));
+    ok('import: and linked to it', await page.evaluate(() => Store.data.transactions.find(t => t.refundOf).refundOf) === 'cur');
+  }),
+
   scene('export and print', { colorScheme: 'dark' }, async page => {
     await open(page, '#/backup');
     const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#exp-csv')]);
@@ -235,4 +283,4 @@ if (failures.length) {
   for (const f of failures) console.error('  - ' + f);
   process.exit(1);
 }
-console.log(`check-app-shell: OK — ${checks} checks on the lock, failures, restore, updates, money boxes, export and print.`);
+console.log(`check-app-shell: OK — ${checks} checks on the lock, failures, restore, updates, money boxes, money screens, export and print.`);

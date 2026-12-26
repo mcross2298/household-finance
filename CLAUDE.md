@@ -173,6 +173,16 @@ UI/UX-visible change without checking whether either surface needs a touch.
   place without data loss — see the v4→v5 step for the pattern (it renamed the
   old `{mike, bri}` income/Roth keys to member names).
 
+- `Store.currentBalance(id)` is an account's figure today (typed this month, or
+  estimated); `latestBalance` is only the last one typed. Screens and payoff
+  math read the first. Pay, bills and the savings deposit are estimated on one
+  account of each type (`flowAccount`), never on every one.
+- `debt.rate == null` means the APR isn't on file, not 0%: `debtPayoff` then
+  returns `interest: null` and `noRate`.
+- `Store.touchTransactions()` before `save()` after any change to
+  transactions: it also moves linked refunds (`refundOf`) and the rollover a
+  closed month carried.
+
 ## First-run data
 
 - `seed()` returns a **fictional demo household** ("Alex & Sam") — obviously
@@ -244,7 +254,7 @@ UI/UX-visible change without checking whether either surface needs a touch.
   `CSV_HEADER`/`CATEGORIES` — the actual single source of truth for that
   contract; `app-shell` (`scripts/check-app-shell.mjs`), which drives the lock,
   a failing screen, restore and Undo, a new version arriving, the money
-  boxes, and export and print; and `sw-shell` (`scripts/check-sw-shell.mjs`, roadmap H-I1),
+  boxes, the money screens' own controls, and export and print; and `sw-shell` (`scripts/check-sw-shell.mjs`, roadmap H-I1),
   which fails if `sw.js`'s `SHELL` precache list omits a script
   `index.html` actually loads, names one that no longer exists on disk, or, on
   a pull request, changes a precached file without raising `CACHE`.

@@ -25,8 +25,8 @@
     const dueSoon = items.filter(i => i.status === 'soon' && i.kind !== 'renewal');
     const overdue = items.filter(i => i.status === 'overdue');
     const last = S.prevMonth(S.thisMonth());
-    const lastCheck = S.closeChecklist(last);
-    const showClose = S.txInMonth(last).length > 0;
+    const toClose = S.monthToClose();
+    const showClose = toClose || S.data.closes[last];
 
     const paychecks = S.paycheckAllocations(month);
     const paydayMap = {};
@@ -111,12 +111,12 @@
         ${showClose ? `
         <section class="card">
           <div class="card-head"><h2>Month-end close</h2></div>
-          ${lastCheck.closed
+          ${!toClose
             ? `<p class="help">${UI.icon("check")} ${S.fmtMonth(last)} was closed on ${S.fmtDate(Store.localDay(S.data.closes[last].closedAt))}.</p>
                <div class="btn-row"><button class="btn" id="close-view">View ${S.fmtMonth(last)} summary</button></div>`
-            : `<p class="help">Put ${S.fmtMonth(last)} to bed: confirm everything's imported and categorized,
+            : `<p class="help">${toClose < last ? `${S.fmtMonth(toClose)} was never closed, so it comes first. ` : ''}Put ${S.fmtMonth(toClose)} to bed: confirm everything's imported and categorized,
                check the bills posted, update goal balances, export your CSV — then get the month's report card.</p>
-               <div class="btn-row"><button class="btn gold" id="close-run">Close out ${S.fmtMonth(last)}</button></div>`}
+               <div class="btn-row"><button class="btn gold" id="close-run">Close out ${S.fmtMonth(toClose)}</button></div>`}
         </section>` : ''}
       </div>`;
 
@@ -130,7 +130,8 @@
     root.querySelectorAll('[data-cal-bill]').forEach(li =>
       li.addEventListener('click', () => {
         const b = S.data.budget.find(x => x.id === li.dataset.calBill);
-        if (b) dueDayModal(b);
+        const i = items.find(x => x.kind === 'bill' && x.id === li.dataset.calBill);
+        if (b) dueDayModal(b, i && i.predicted ? +i.due.slice(8, 10) : undefined);
       }));
     root.querySelectorAll('[data-cal-renewal]').forEach(li =>
       li.addEventListener('click', () => {
@@ -140,17 +141,13 @@
     root.querySelectorAll('[data-cal-detected]').forEach(li => {
       const item = items.find(x => x.kind === 'detected' && x.id === li.dataset.calDetected);
       if (!item) return;
-      li.addEventListener('click', () => {
-        const line = item.matchedLine && S.data.budget.find(x => x.id === item.matchedLine);
-        if (line) return dueDayModal(line, +item.due.slice(8, 10));
-        App.go('transactions', { q: item.name });
-      });
+      li.addEventListener('click', () => App.go('transactions', { q: item.name }));
     });
 
     wireReminders(root);
 
     const runBtn = root.querySelector('#close-run');
-    if (runBtn) runBtn.addEventListener('click', () => closeWizard(last));
+    if (runBtn) runBtn.addEventListener('click', () => closeWizard(toClose));
     const viewBtn = root.querySelector('#close-view');
     if (viewBtn) viewBtn.addEventListener('click', () => summaryModal(last));
 
@@ -225,6 +222,7 @@
     soon: ['warn', 'due soon'],
     overdue: ['bad', 'overdue'],
     missed: ['bad', 'not posted'],
+    unseen: ['', 'not seen yet'],
     upcoming: ['', 'upcoming'],
     undated: ['', '']
   };
@@ -238,7 +236,8 @@
     const fundedMeta = fp && !i.posted ? ` · funded by ${App.esc(fp.person)}'s ${Store.fmtDate(fp.date)} check` : '';
     const meta = i.posted && i.tx ? 'posted ' + Store.fmtDate(i.tx.date)
       : i.kind === 'renewal' ? 'renews ' + Store.fmtDate(i.due)
-      : i.kind === 'detected' ? 'expected around ' + Store.fmtDate(i.due) + (i.matchedLine ? ' · tap to set a due day' : ' · tap to review')
+      : i.kind === 'detected' ? 'expected around ' + Store.fmtDate(i.due) + ' · tap to review'
+      : i.predicted ? 'expected around ' + Store.fmtDate(i.due) + ' · tap to set a due day'
       : i.due ? 'due ' + Store.fmtDate(i.due) + fundedMeta
       : 'tap to set a due day';
     const tag = i.kind === 'renewal' ? ' <span class="cal-tag">renewal</span>'
