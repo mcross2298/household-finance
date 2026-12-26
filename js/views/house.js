@@ -49,22 +49,24 @@
         </section>
       </div>`;
 
-    const bind = (id, key, isPct) => {
+    const bind = (id, key, label, min) => {
       root.querySelector('#' + id).addEventListener('change', e => {
-        const v = parseFloat(e.target.value);
-        if (!isNaN(v)) { S.data.house[key] = v; S.save(); App.render(); }
+        const v = App.readAmount(e.target, label, { min });
+        if (v !== undefined) { S.data.house[key] = v; S.save(); }
+        App.render();
       });
     };
-    bind('h-rate', 'rate'); bind('h-term', 'termYears'); bind('h-tax', 'taxRate');
-    bind('h-ins', 'insuranceYr'); bind('h-pmi', 'pmiRate'); bind('h-close', 'closingPct');
+    bind('h-rate', 'rate', 'Interest rate'); bind('h-term', 'termYears', 'Loan term', 1); bind('h-tax', 'taxRate', 'Property tax rate');
+    bind('h-ins', 'insuranceYr', 'Homeowners insurance'); bind('h-pmi', 'pmiRate', 'PMI rate'); bind('h-close', 'closingPct', 'Closing costs');
     root.querySelector('#h-target').addEventListener('change', e => {
       if (e.target.value) { S.data.house.targetDate = e.target.value; S.save(); App.render(); }
     });
     root.querySelectorAll('[data-sc]').forEach(inp => {
       inp.addEventListener('change', () => {
         const s = S.data.house.scenarios[+inp.dataset.sc];
-        const v = parseFloat(inp.value);
-        if (!isNaN(v)) { s[inp.dataset.k] = v; S.save(); App.render(); }
+        const v = App.readAmount(inp, 'That box');
+        if (v !== undefined) { s[inp.dataset.k] = v; S.save(); }
+        App.render();
       });
     });
   };

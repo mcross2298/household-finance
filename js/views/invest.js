@@ -79,23 +79,25 @@
     rothMetas.forEach((r, i) =>
       Charts.ring(root.querySelector('#ring-roth-' + i), r.meta.limit ? r.meta.ytd / r.meta.limit : 0));
 
-    const bindNum = (sel, fn) => {
+    const bindNum = (sel, label, fn) => {
       const el = root.querySelector(sel);
       if (el) el.addEventListener('change', e => {
-        const v = parseFloat(e.target.value);
-        if (!isNaN(v) && v >= 0) { fn(v); Store.save(); App.render(); }
+        const v = App.readAmount(e.target, label);
+        if (v !== undefined) { fn(v); Store.save(); }
+        App.render();
       });
     };
-    rothMetas.forEach((r, i) => bindNum('#roth-idx-' + i, v => { inv.roth[r.name] = v; }));
-    rothMetas.forEach((r, i) => bindNum('#roth-mo-' + i, v => {
+    rothMetas.forEach((r, i) => bindNum('#roth-idx-' + i, 'Contributed YTD', v => { inv.roth[r.name] = v; }));
+    rothMetas.forEach((r, i) => bindNum('#roth-mo-' + i, 'Monthly contribution', v => {
       inv.rothMonthly = inv.rothMonthly || {};
       inv.rothMonthly[r.name] = v;
     }));
-    bindNum('#hysa-bal', v => inv.hysa.balance = v);
-    bindNum('#hysa-dep', v => inv.hysa.deposit = v);
+    bindNum('#hysa-bal', 'Current balance', v => inv.hysa.balance = v);
+    bindNum('#hysa-dep', 'Monthly deposit', v => inv.hysa.deposit = v);
     root.querySelectorAll('[data-apy]').forEach(inp => inp.addEventListener('change', () => {
-      const v = parseFloat(inp.value);
-      if (!isNaN(v) && v >= 0) { inv.hysa.apys[+inp.dataset.apy] = v; Store.save(); App.render(); }
+      const v = App.readAmount(inp, 'APY');
+      if (v !== undefined) { inv.hysa.apys[+inp.dataset.apy] = v; Store.save(); }
+      App.render();
     }));
     root.querySelector('#pay-freq').addEventListener('change', e => {
       inv.payFrequency = e.target.value;

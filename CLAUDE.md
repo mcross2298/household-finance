@@ -201,6 +201,10 @@ UI/UX-visible change without checking whether either surface needs a touch.
   about the *development* workflow, distinct from this app's own Executive
   Summary *screen* described above, which is a shipped UI feature, not a
   process step.)
+- Read a money or percent box with `App.readAmount(input, label)`, never
+  `parseFloat(...) || 0`, which saves a slip as 0. A person's restore, reset
+  or fresh start goes through the `Store` functions that keep a copy for Undo
+  (`restoreBackup`, `resetKeepingCopy`, `startFreshKeepingCopy`).
 - No build tooling — don't introduce one for a small change. If a task seems
   to need bundling/transpiling, that's a sign to reconsider the approach.
 - No comments unless something is genuinely non-obvious (a workaround, a
@@ -215,7 +219,9 @@ UI/UX-visible change without checking whether either surface needs a touch.
   confirm all assertions still pass — the same suite runs headlessly in CI
   (`.github/workflows/tests.yml`, via `scripts/run-tests.mjs`) on every push
   and PR, so a broken assertion is a red check, not just a missed manual step.
-  That workflow runs six jobs total: `money-math` (`scripts/run-tests.mjs`);
+  That workflow runs seven jobs total: `money-math` (`scripts/run-tests.mjs`,
+  which runs the suite on this clock, on a New York evening and next January —
+  take a calendar date from `localIso()`, never `toISOString()`, which is UTC);
   `token-drift` (`scripts/check-token-drift.mjs`), which fails if a raw hex
   color slipped in instead of a themed design token, a raw duration slipped
   into a `transition`/`animation` instead of a `--motion-*` token
@@ -236,15 +242,20 @@ UI/UX-visible change without checking whether either surface needs a touch.
   `doc-drift` (`scripts/check-doc-drift.mjs`), which fails CI if a doc's CSV
   header or category list has drifted from `js/store/00-state.js`'s
   `CSV_HEADER`/`CATEGORIES` — the actual single source of truth for that
-  contract; and `sw-shell` (`scripts/check-sw-shell.mjs`, roadmap H-I1),
+  contract; `app-shell` (`scripts/check-app-shell.mjs`), which drives the lock,
+  a failing screen, restore and Undo, a new version arriving, the money
+  boxes, and export and print; and `sw-shell` (`scripts/check-sw-shell.mjs`, roadmap H-I1),
   which fails if `sw.js`'s `SHELL` precache list omits a script
-  `index.html` actually loads, or names one that no longer exists on disk.
+  `index.html` actually loads, names one that no longer exists on disk, or, on
+  a pull request, changes a precached file without raising `CACHE`.
 
 ## Docs in this repo
 
 - `README.md` — user-facing product overview, screens, CSV schema, privacy.
 - `SETUP.md` — the GitHub + Cloudflare hosting walkthrough for someone who has
   never used either.
+- `ROADMAP-CATCH-UP.md` — what `Cross-Household-` has that this repo doesn't
+  yet, in waves, and what is never coming. Read it before porting anything.
 - `MIGRATION.md`, `STORAGE.md`, `SUPABASE.md` — a **drafted-but-unshipped**
   cloud-sync direction: a "Cloud Sync" card on Export & Backup, magic-link
   auth, and a `households`/`household_members`/`household_state`/

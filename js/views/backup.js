@@ -6,8 +6,17 @@
   Views.backup = function (root) {
     const S = Store;
     const n = S.data.transactions.length;
-    const stamp = () => new Date().toISOString().slice(0, 10);
+    const stamp = () => Store.localIso();
     const issues = S.integrityCheck();
+    const pre = S.preRestoreCopy();
+    const did = pre && ({ reset: ['The app was reset', 'Undo the reset'], fresh: ['You started fresh', 'Undo starting fresh'] }[pre.why]
+      || ['A backup was restored', 'Undo the restore']);
+    const keepOrDownload = apply => {
+      const before = JSON.stringify(S.data, null, 2);
+      const kept = apply();
+      if (!kept) App.download('household-finance-before-restore-' + stamp() + '.json', before, 'application/json');
+      return kept ? '' : '. This device had no room to keep the old data, so it was downloaded instead';
+    };
     const persisted = S.storagePersisted();
 
     root.innerHTML = `
@@ -35,6 +44,12 @@
               <input type="file" id="imp-json" accept=".json,application/json" hidden>
             </label>
           </div>
+          ${pre ? `
+            <div class="callout" id="pre-restore">${did[0]} ${App.esc(new Date(pre.ts).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))}. The data from before it (${pre.transactions} transactions) is kept on this device until you discard it or replace everything again.
+              <div class="btn-row"><button class="btn sm" id="undo-restore">${did[1]}</button>
+              <button class="btn ghost sm" id="pre-dl">Download it</button>
+              <button class="btn ghost sm" id="pre-del">Discard it</button></div>
+            </div>` : ''}
         </section>
 
         <section class="card">
@@ -70,6 +85,12 @@
             </div>` : ''}
         </section>
 
+        <section class="card">
+          <div class="card-head"><h2>Repair app</h2></div>
+          <p class="help">If the app looks broken or won't update, this downloads its code again. Your data stays as it is.</p>
+          <div class="btn-row"><button class="btn ghost" id="repair-app">Repair app</button></div>
+        </section>
+
         <section class="card danger-zone">
           <div class="card-head"><h2>Danger zone</h2></div>
           <p class="help">New here? <b>Start fresh</b> clears the demo household so you can enter your
@@ -86,10 +107,26 @@
       App.render();
     });
     root.querySelector('#exp-json').addEventListener('click', () => {
-      App.download('household-finance-backup-' + stamp() + '.json',
-        JSON.stringify(S.data, null, 2), 'application/json');
-      App.toast('Backup downloaded');
+      App.downloadBackup();
     });
+    root.querySelector('#repair-app').addEventListener('click', App.repair);
+    if (pre) {
+      root.querySelector('#undo-restore').addEventListener('click', () => {
+        App.confirmDialog(did[1],
+          `Put back the data from before it (${pre.transactions} transactions)? Anything entered since is replaced.`,
+          'Undo', () => {
+            try { S.undoRestore(); } catch (err) { return App.toast("The kept copy couldn't be put back. Download it instead", 'warn'); }
+            App.render(); App.toast('Your earlier data is back');
+          });
+      });
+      root.querySelector('#pre-dl').addEventListener('click', () =>
+        App.download('household-finance-before-restore-' + stamp() + '.json', S.preRestoreRaw(), 'application/json'));
+      root.querySelector('#pre-del').addEventListener('click', () => {
+        App.confirmDialog('Discard the kept copy', 'Delete the earlier data for good? Undo will no longer be possible.', 'Discard', () => {
+          S.discardPreRestore(); App.render(); App.toast('Discarded');
+        });
+      });
+    }
     const cdl = root.querySelector('#corrupt-dl');
     if (cdl) cdl.addEventListener('click', () => {
       App.download('household-finance-corrupt-' + stamp() + '.json', S.corruptRaw() || '', 'application/json');
@@ -108,13 +145,14 @@
         let next;
         try { next = JSON.parse(String(reader.result)); }
         catch (err) { return App.toast('Not a valid backup file', 'warn'); }
-        if (!next || !Array.isArray(next.transactions) || !Array.isArray(next.budget) || !Array.isArray(next.goals)) {
-          return App.toast("That file isn't a Household Finance backup", 'warn');
-        }
+        const why = S.checkBackup(next);
+        if (why) return App.toast(`That backup can't be restored: ${why}. Nothing was changed.`, 'warn');
         App.confirmDialog('Restore backup',
           `Replace everything on this device with the backup (${next.transactions.length} transactions, last updated ${next.lastUpdated ? new Date(next.lastUpdated).toLocaleDateString() : 'unknown'})?`,
           'Restore', () => {
-            S.replace(next); App.render(); App.toast('Backup restored');
+            let note;
+            try { note = keepOrDownload(() => S.restoreBackup(next)); } catch (err) { return App.toast(err.message, 'warn'); }
+            App.render(); App.toast('Backup restored' + note);
           });
       };
       reader.readAsText(f);
@@ -122,13 +160,13 @@
     });
     root.querySelector('#start-fresh').addEventListener('click', () => {
       App.confirmDialog('Start fresh',
-        'This clears the demo household — budget, transactions, goals, accounts, everything — and leaves you a blank slate with one member to rename. Export a backup first if you want to keep anything.',
-        'Start fresh', () => { S.startFresh(); App.render(); App.go('budget'); App.toast('Cleared — add your household on the Budget screen'); });
+        'This clears the demo household — budget, transactions, goals, accounts, everything — and leaves you a blank slate with one member to rename. You can undo this from Export & Backup until you discard the copy it keeps.',
+        'Start fresh', () => { const note = keepOrDownload(S.startFreshKeepingCopy); App.render(); App.go('budget'); App.toast('Cleared — add your household on the Budget screen' + note); });
     });
     root.querySelector('#reset-app').addEventListener('click', () => {
       App.confirmDialog('Reset to demo data',
-        'This wipes all data on this device and reloads the sample demo household. Export a backup first if in doubt.',
-        'Reset', () => { S.reset(); App.render(); App.toast('Reset to demo data'); });
+        'This wipes all data on this device and reloads the sample demo household. You can undo this here until you discard the copy it keeps.',
+        'Reset', () => { const note = keepOrDownload(S.resetKeepingCopy); App.render(); App.toast('Reset to demo data' + note); });
     });
 
     renderLockStatus(root.querySelector('#lock-status-body'));
@@ -171,8 +209,22 @@
       if (!/^\d{4,8}$/.test(a)) { err.textContent = 'New PIN must be 4–8 digits.'; return; }
       if (a !== b) { err.textContent = "PINs don't match."; return; }
       const ok = await Lock.changePin(old, a);
-      if (!ok) { err.textContent = 'Current PIN is wrong.'; return; }
+      if (!ok) { err.textContent = Lock.waitText() || 'Current PIN is wrong.'; return; }
       m.close(); App.toast('PIN changed');
+    });
+  }
+
+  function openDisableLockModal() {
+    const m = App.modal('Turn off app lock', `
+      <p class="help">The app will open unlocked from now on.</p>
+      ${pinModalMarkup([{ label: 'Current PIN', id: 'lp-old' }])}
+      <div class="btn-row"><button class="btn danger" id="lp-off">Turn off</button></div>`);
+    m.el.querySelector('#lp-off').addEventListener('click', async () => {
+      if (!(await Lock.attempt(m.el.querySelector('#lp-old').value.trim()))) {
+        m.el.querySelector('#lp-err').textContent = Lock.waitText() || 'That PIN is wrong.';
+        return;
+      }
+      Lock.disable(); m.close(); App.render(); App.toast('App lock turned off');
     });
   }
 
@@ -202,11 +254,7 @@
       App.toast('Auto-lock updated');
     });
     slot.querySelector('#lock-change-pin').addEventListener('click', openChangePinModal);
-    slot.querySelector('#lock-disable').addEventListener('click', () => {
-      App.confirmDialog('Turn off app lock', 'The app will open unlocked from now on.', 'Turn off', () => {
-        Lock.disable(); App.render(); App.toast('App lock turned off');
-      });
-    });
+    slot.querySelector('#lock-disable').addEventListener('click', openDisableLockModal);
     Lock.webauthnAvailable().then(avail => {
       const bioSlot = slot.querySelector('#lock-bio-slot');
       if (!bioSlot || !avail) return;

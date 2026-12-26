@@ -1,0 +1,238 @@
+/* Drives the parts of the app that hold it together rather than its money:
+   the lock, a screen that fails, restore and undo, a new version arriving,
+   the money boxes, export and print. Each needs a real browser, so none can
+   live in tests.html.
+
+   Usage: node scripts/check-app-shell.mjs
+   CHROMIUM_PATH and PORT work as in scripts/check-start-fresh.mjs. */
+
+import { chromium } from 'playwright';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { extname, join, normalize } from 'node:path';
+
+const PORT = +(process.env.PORT || 8097);
+const ROOT = process.cwd();
+const URL_ = `http://localhost:${PORT}/index.html`;
+const KEY = 'householdFinance.v1', LOCK = 'householdFinance.lock';
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
+               '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml' };
+let release = '';
+
+const server = createServer(async (req, res) => {
+  try {
+    const rel = normalize(decodeURIComponent(req.url.split('?')[0])).replace(/^(\.\.[/\\])+/, '');
+    const file = join(ROOT, rel === '/' ? 'index.html' : rel);
+    let body = await readFile(file);
+    if (rel === '/sw.js' && release) body = body.toString().replace(/(const CACHE = '[^']+)/, '$1' + release);
+    res.writeHead(200, { 'Content-Type': MIME[extname(file)] || 'application/octet-stream' });
+    res.end(body);
+  } catch { res.writeHead(404).end('not found'); }
+});
+await new Promise(r => server.listen(PORT, r));
+const browser = await chromium.launch(
+  process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}
+);
+
+const failures = [];
+let checks = 0;
+const ok = (name, pass, detail) => { checks++; if (!pass) failures.push(name + (detail === undefined ? '' : ` (${detail})`)); };
+
+async function scene(name, opts, run) {
+  const ctx = await browser.newContext(Object.assign({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' }, opts));
+  ctx.setDefaultTimeout(5000);
+  await ctx.addInitScript(() => { try { localStorage.setItem('householdFinance.tourSeen', '1'); } catch (e) { /* no storage */ } });
+  const page = await ctx.newPage();
+  page.on('pageerror', e => failures.push(`${name}: [js] ${e.message}`));
+  try { await run(page, ctx); }
+  catch (e) { failures.push(`${name}: ${e.message.split('\n')[0]}`); }
+  await ctx.close();
+}
+const open = async (page, hash) => { await page.goto(URL_ + (hash || ''), { waitUntil: 'load' }); };
+const tries = async (page, pin, n) => {
+  for (let i = 0; i < n; i++) {
+    await page.fill('#lock-pin-input', pin);
+    await page.click('#lock-unlock-btn');
+    await page.waitForFunction(() => document.getElementById('lock-error').textContent && !document.getElementById('lock-pin-input').value);
+    if (i < n - 1) await page.waitForFunction(() => !document.getElementById('lock-unlock-btn').disabled);
+  }
+};
+
+await Promise.all([
+  scene('lock', {}, async (page, ctx) => {
+    await open(page);
+    await page.evaluate(() => Lock.setup('2468'));
+    await page.reload();
+    await page.waitForSelector('#lock-pin-input');
+    ok('lock: nothing behind it can be reached', await page.evaluate(() => document.querySelector('.app').inert));
+    await tries(page, '1111', 5);
+    ok('lock: five wrong tries start a wait', await page.isDisabled('#lock-unlock-btn'));
+    await page.reload();
+    await page.waitForSelector('#lock-pin-input');
+    ok('lock: a reload does not end the wait', await page.isDisabled('#lock-unlock-btn'));
+    const rewind = () => page.evaluate(k => { const c = JSON.parse(localStorage.getItem(k)); c.coolUntil = 0; localStorage.setItem(k, JSON.stringify(c)); }, LOCK);
+    await rewind(); await page.reload();
+    await tries(page, '1111', 5);
+    const left = await page.evaluate(k => JSON.parse(localStorage.getItem(k)).coolUntil - Date.now(), LOCK);
+    ok('lock: the second wait is longer', left > 12000 && left <= 20000, left);
+    await rewind(); await page.reload();
+    const unlock = async () => {
+      await page.fill('#lock-pin-input', '2468');
+      await page.click('#lock-unlock-btn');
+      await page.waitForFunction(() => !document.querySelector('.lock-gate'));
+    };
+    await unlock();
+    await page.evaluate(k => {
+      const c = JSON.parse(localStorage.getItem(k)); c.lastActive = 1;
+      localStorage.setItem(k, JSON.stringify(c));
+      window.dispatchEvent(new StorageEvent('storage', { key: k }));
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, LOCK);
+    await page.waitForSelector('.lock-gate');
+    await page.evaluate(() => { location.hash = '#/goals'; });
+    await unlock();
+    ok('lock: a link opened while locked shows after unlock', /Goals/.test(await page.textContent('#view h1')), await page.textContent('#view h1'));
+    ok('lock: the app is reachable again', await page.evaluate(() => !document.querySelector('.app').inert));
+
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => window.__vis || 'visible' });
+      window.__vis = 'hidden'; document.dispatchEvent(new Event('visibilitychange'));
+    });
+    ok('lock: leaving the app covers it', !!(await page.$('#lock-cover')));
+    await page.evaluate(() => { window.__vis = 'visible'; document.dispatchEvent(new Event('visibilitychange')); });
+    ok('lock: coming back in time uncovers it, unlocked', !(await page.$('#lock-cover')) && !(await page.$('.lock-gate')));
+
+    await page.evaluate(() => { location.hash = '#/backup'; });
+    await page.click('#lock-disable');
+    await page.fill('#lp-old', '9999'); await page.click('#lp-off');
+    await page.waitForFunction(() => document.getElementById('lp-err').textContent);
+    ok('lock: turning it off needs the PIN', await page.evaluate(() => Lock.isEnabled()));
+    await page.fill('#lp-old', '2468'); await page.click('#lp-off');
+    await page.waitForFunction(() => !Lock.isEnabled());
+  }),
+
+  scene('lock before Face ID answers', {}, async page => {
+    await page.addInitScript(k => {
+      window.PublicKeyCredential = function () {};
+      PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable = () => new Promise(() => {});
+      const c = localStorage.getItem(k);
+      if (c) { const o = JSON.parse(c); o.webauthnId = 'AAAA'; localStorage.setItem(k, JSON.stringify(o)); }
+    }, LOCK);
+    await open(page);
+    await page.evaluate(() => Lock.setup('2468'));
+    await page.reload();
+    ok('lock: shows at once while the phone is still answering about Face ID', !!(await page.$('#lock-pin-input')));
+  }),
+
+  scene('forgotten PIN', {}, async page => {
+    await open(page);
+    const backup = await page.evaluate(async () => {
+      const b = JSON.stringify(Store.data); Store.resetKeepingCopy(); await Lock.setup('2468'); return b;
+    });
+    await page.reload();
+    await page.click('#lock-forgot-btn');
+    await page.setInputFiles('#lock-restore-file', { name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(backup) });
+    await page.click('#lock-restore-confirm');
+    await page.waitForFunction(() => !document.querySelector('.lock-gate'));
+    ok('lock: a forgotten-PIN restore leaves no copy of the locked data', await page.evaluate(() => Store.preRestoreCopy() === null && !Lock.isEnabled()));
+  }),
+
+  scene('failing screen', {}, async page => {
+    await open(page, '#/goals');
+    await page.evaluate(() => { window.__real = Views.forecast; Views.forecast = () => { throw new Error('made to fail'); }; location.hash = '#/forecast'; });
+    await page.waitForSelector('#screen-failed');
+    ok('failing screen: says so instead of leaving the last one up', /made to fail/.test(await page.textContent('#view')));
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#fail-backup')]);
+    ok('failing screen: a backup can still be taken', /backup/.test(dl.suggestedFilename()));
+    await page.evaluate(() => { Views.forecast = window.__real; });
+    await page.click('#fail-retry');
+    ok('failing screen: Try again opens it', !(await page.$('#screen-failed')) && /forecast/i.test(await page.textContent('#view h1')));
+  }),
+
+  scene('restore', {}, async page => {
+    await open(page, '#/backup');
+    const had = await page.evaluate(() => Store.data.transactions.length);
+    const file = async edit => {
+      const b = await page.evaluate(() => JSON.parse(JSON.stringify(Store.data))); edit(b);
+      await page.setInputFiles('#imp-json', { name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(b)) });
+    };
+    await file(b => { b.transactions[2] = null; });
+    await page.waitForSelector('.toast');
+    ok('restore: a damaged file is refused by name', /transaction 3 of/.test(await page.textContent('#toast-root')) && !(await page.$('.modal')));
+    await file(b => { b.transactions = b.transactions.slice(0, 1); });
+    await page.click('[data-act=yes]');
+    await page.waitForSelector('#undo-restore');
+    ok('restore: replaces the data', await page.evaluate(() => Store.data.transactions.length) === 1);
+    await page.click('#undo-restore'); await page.click('[data-act=yes]');
+    ok('restore: Undo brings it back', await page.evaluate(() => Store.data.transactions.length) === had && !(await page.$('#pre-restore')));
+    await page.click('#reset-app'); await page.click('[data-act=yes]');
+    ok('restore: a reset can be undone', /Undo the reset/.test(await page.textContent('#undo-restore')));
+  }),
+
+  scene('new version', { serviceWorkers: 'allow' }, async page => {
+    await open(page);
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+    ok('new version: no prompt on the first install', !(await page.$('#update-go')));
+    await page.reload();
+    await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+    release = '-next';
+    await page.evaluate(() => navigator.serviceWorker.ready.then(() => document.dispatchEvent(new Event('visibilitychange'))));
+    await page.waitForSelector('#update-go');
+    await page.click('#update-go');
+    await page.waitForFunction(async () => (await caches.keys()).some(k => /-next$/.test(k)) && !document.getElementById('update-go'));
+    ok('new version: Reload opens it', true);
+    const before = await page.evaluate(k => localStorage.getItem(k) !== null, KEY);
+    await page.evaluate(() => { location.hash = '#/backup'; window.__old = true; });
+    await page.click('#repair-app');
+    await page.waitForFunction(() => !window.__old);
+    ok('repair: reloads and keeps the data', before && await page.evaluate(k => localStorage.getItem(k) !== null, KEY));
+  }),
+
+  scene('money boxes', {}, async page => {
+    await open(page, '#/budget');
+    const income = () => page.evaluate(() => Store.data.incomes[Store.data.members[0]]);
+    const was = await income();
+    const box = '[data-inc-idx="0"]';
+    await page.fill(box, ''); await page.press(box, 'Tab');
+    ok('money boxes: clearing income does not save 0', was > 0 && await income() === was, await income());
+    await page.click(box, { clickCount: 3 }); await page.keyboard.type('12e'); await page.press(box, 'Tab');
+    ok('money boxes: text that is not a number is not saved', await income() === was, await income());
+    ok('money boxes: and says so', /isn’t a number/.test(await page.textContent('#toast-root')));
+    await page.fill(box, '5100'); await page.press(box, 'Tab');
+    ok('money boxes: a real amount still saves', await income() === 5100);
+    await page.evaluate(() => { location.hash = '#/goals'; });
+    await page.click('[data-act=edit]');
+    const saved = await page.inputValue('#g-saved');
+    await page.fill('#g-saved', ''); await page.click('#g-save');
+    ok('money boxes: a cleared goal balance is asked for, not saved as 0', !!(await page.$('#g-saved')));
+    await page.fill('#g-saved', saved); await page.click('#g-save');
+    ok('money boxes: the goal then saves', !(await page.$('#g-saved')));
+    await page.evaluate(() => { location.hash = '#/invest'; });
+    await page.fill('#hysa-bal', '-5'); await page.press('#hysa-bal', 'Tab');
+    ok('money boxes: a refused amount goes back to what is saved', +(await page.inputValue('#hysa-bal')) === await page.evaluate(() => Store.data.invest.hysa.balance));
+  }),
+
+  scene('export and print', { colorScheme: 'dark' }, async page => {
+    await open(page, '#/backup');
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#exp-csv')]);
+    const bytes = await readFile(await dl.path());
+    ok('export: the CSV says it is UTF-8, so Excel keeps accents', bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF);
+    const theme = () => page.evaluate(() => document.documentElement.getAttribute('data-theme'));
+    await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
+    ok('print: a dark look prints light', await theme() === 'light');
+    await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+    ok('print: and comes back', await theme() === null, await theme());
+    ok('messages are announced', await page.getAttribute('#toast-root', 'role') === 'status');
+  })
+]);
+
+await browser.close();
+server.close();
+
+if (failures.length) {
+  console.error(`\ncheck-app-shell: ${failures.length} problem(s)\n`);
+  for (const f of failures) console.error('  - ' + f);
+  process.exit(1);
+}
+console.log(`check-app-shell: OK — ${checks} checks on the lock, failures, restore, updates, money boxes, export and print.`);

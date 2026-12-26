@@ -36,9 +36,16 @@
   }
 
   function txInMonth(ym) { return data.transactions.filter(t => t.date.startsWith(ym)); }
+  /* A split charge as the categories it was split into; any other charge as
+     itself. Every by-category figure reads these, so a $100 run split 60/40
+     no longer lands whole on its largest part. */
+  function spendPieces(t) {
+    if (!(t.splits && t.splits.length)) return [t];
+    return t.splits.map(s => Object.assign({}, t, { category: s.category, amount: +s.amount || 0, splits: undefined, splitOf: t }));
+  }
   function spendByCategory(ym) {
     const map = {};
-    for (const t of txInMonth(ym)) map[t.category] = (map[t.category] || 0) + (+t.amount || 0);
+    for (const t of txInMonth(ym).flatMap(spendPieces)) map[t.category] = (map[t.category] || 0) + (+t.amount || 0);
     return map;
   }
   /* Daily totals for a month — the raw material for the Bill Calendar's
@@ -67,7 +74,7 @@
     if (remaining > 0 && (+g.monthly || 0) > 0) {
       months = Math.ceil(remaining / +g.monthly);
       const d = addMonths(new Date(), months);
-      projected = d.toISOString().slice(0, 10);
+      projected = localIso(d);
     }
     return { remaining, pct, months, projected };
   }
@@ -110,7 +117,7 @@
     else if (monthly > 0) { months = Math.ceil(stillToSave / monthly); }
     if (months != null) {
       const d = addMonths(new Date(), months);
-      readyBy = d.toISOString().slice(0, 10);
+      readyBy = localIso(d);
       vsTarget = readyBy <= h.targetDate ? 'ON TRACK' : 'BEHIND';
     }
     const income = incomeTotal();

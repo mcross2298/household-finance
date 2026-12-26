@@ -22,6 +22,7 @@
   <!-- Isolate: stash real data, run against a fresh demo seed, restore afterwards. -->
   <script>
     window.__realData = localStorage.getItem('householdFinance.v1');
+    window.__realCopy = localStorage.getItem('householdFinance.v1.prerestore');
     localStorage.removeItem('householdFinance.v1');
   </script>
   <script src="js/store/00-state.js"></script>
@@ -69,7 +70,7 @@
        2026-08-31: naive d.setMonth(d.getMonth() - 2) rolled June 30 (2026's
        actual "2 months before Aug 31") forward into July 1, because June
        only has 30 days and JS spills the extra day into the next month. */
-    const ymd = d => d.toISOString().slice(0, 10);
+    const ymd = d => S.localIso(d);
     t('addMonths clamps into a shorter month (non-leap Feb)', ymd(S.addMonths(new Date(2026, 0, 31), 1)) === '2026-02-28', ymd(S.addMonths(new Date(2026, 0, 31), 1)));
     t('addMonths clamps into a shorter month (leap Feb)', ymd(S.addMonths(new Date(2024, 0, 31), 1)) === '2024-02-29', ymd(S.addMonths(new Date(2024, 0, 31), 1)));
     t('addMonths subtracts across a shorter month without overflow', ymd(S.addMonths(new Date(2026, 7, 31), -2)) === '2026-06-30', ymd(S.addMonths(new Date(2026, 7, 31), -2)));
@@ -154,7 +155,7 @@
 
     /* visual rule builder — previewRule() + optional tag (Roadmap Phase 1 #4) */
     (function () {
-      const iso = d => d.toISOString().slice(0, 10);
+      const iso = d => S.localIso(d);
       const daysAgo = n => { const d = new Date(); d.setDate(d.getDate() - n); return iso(d); };
       S.data.transactions.push(
         { id: S.uid(), date: daysAgo(10), category: 'Shopping', description: 'TESTMART 123 ALLENTOWN', amount: 25, who: 'Shared', account: '', notes: '' },
@@ -241,7 +242,7 @@
       const push = (date, desc, amount) => S.data.transactions.push(
         { id: S.uid(), date, category: 'Internet & Streaming', description: desc, amount, who: 'Shared', account: 'Test', notes: '' });
       const today = new Date();
-      const iso = d => d.toISOString().slice(0, 10);
+      const iso = d => S.localIso(d);
       const monthsAgo = n => iso(S.addMonths(today, -n));
 
       // Stable monthly subscription, last charge recent (~2 weeks ago): 'ok'.
@@ -313,8 +314,8 @@
     const t0 = S.data.transactions[1];
     const near3 = new Date(t0.date + 'T00:00:00'); near3.setDate(near3.getDate() + 2);
     const far17 = new Date(t0.date + 'T00:00:00'); far17.setDate(far17.getDate() + 17);
-    t('fuzzy dup within 3 days', !!S.likelyDuplicate({ date: near3.toISOString().slice(0, 10), amount: t0.amount, description: t0.description }));
-    t('no dup 17 days out', !S.likelyDuplicate({ date: far17.toISOString().slice(0, 10), amount: t0.amount, description: t0.description }));
+    t('fuzzy dup within 3 days', !!S.likelyDuplicate({ date: S.localIso(near3), amount: t0.amount, description: t0.description }));
+    t('no dup 17 days out', !S.likelyDuplicate({ date: S.localIso(far17), amount: t0.amount, description: t0.description }));
 
     /* debt payoff */
     const acct = { id: 'x', payment: 290, rate: 8 };
@@ -441,7 +442,8 @@
       inv.rothYear = new Date().getFullYear() - 1;
       const maxAfter = S.rothMeta(S.data.members[0]).monthlyToMax;
       t('the calendar still swings monthlyToMax (the what-if it belongs to)',
-        maxAfter > maxBefore, JSON.stringify({ maxBefore, maxAfter }));
+        // In December only one month is left either way, so the two agree.
+        maxAfter > maxBefore || (new Date().getMonth() === 11 && near(maxAfter, maxBefore)), JSON.stringify({ maxBefore, maxAfter }));
       t('a stale Roth year does not move the modeled cash outflow',
         near(S.forecast(1).rothMonthly, beforeYearRoll),
         JSON.stringify({ beforeYearRoll, after: S.forecast(1).rothMonthly }));
@@ -460,7 +462,7 @@
        actual run date, not hardcoded, so the suite stays valid regardless of
        when it runs. */
     (function () {
-      const iso = d => d.toISOString().slice(0, 10);
+      const iso = d => S.localIso(d);
       const monthsAgoYm = n => iso(S.addMonths(new Date(), -n)).slice(0, 7);
 
       // Debt: verified against the amortization formula directly, not
@@ -578,7 +580,16 @@
     t('semimonthly paydays are the 1st and 16th', person2Paydays.length === 2
       && person2Paydays[0] === '2026-07-01' && person2Paydays[1] === '2026-07-16', JSON.stringify(person2Paydays));
     t('unset pay cycle yields no paydays', S.paydaysInMonth('nobody', '2026-07').length === 0);
-    t('a month entirely before the anchor has no paydays', S.paydaysInMonth(person1, '2026-05').length === 0);
+    t('a month before a "next payday" anchor keeps its paydays',
+      S.paydaysInMonth(person1, '2026-05').join() === '2026-05-08,2026-05-22', S.paydaysInMonth(person1, '2026-05').join());
+    (function () {
+      const saved = S.data.payCycles;
+      const at = (anchor, ym) => { S.data.payCycles = { [person1]: { frequency: 'semimonthly', anchor } }; return S.paydaysInMonth(person1, ym).join(); };
+      t('semimonthly anchored late in the month still pays twice', at('2026-06-20', '2026-07') === '2026-07-05,2026-07-20', at('2026-06-20', '2026-07'));
+      t('semimonthly on the 15th is the 15th and last day', at('2026-06-15', '2026-02') === '2026-02-15,2026-02-28', at('2026-06-15', '2026-02'));
+      t('semimonthly on the last day is the 15th and last day', at('2026-06-30', '2026-07') === '2026-07-15,2026-07-31', at('2026-06-30', '2026-07'));
+      S.data.payCycles = saved;
+    })();
     const rentBill = S.data.budget.find(b => b.name === 'Rent');
     rentBill.dueDay = 2;
     const fp = S.fundingPaycheck(rentBill, '2026-07');
@@ -615,7 +626,7 @@
     (function () {
       const savedTx = S.data.transactions;
       const today = new Date();
-      const iso = d => d.toISOString().slice(0, 10);
+      const iso = d => S.localIso(d);
       const monthsAgo = n => iso(S.addMonths(today, -n));
       const tx = (date, category, description, amount) =>
         ({ id: S.uid(), date, category, description, amount, who: 'Shared', account: '', notes: '' });
@@ -643,6 +654,112 @@
       S.data.transactions = savedTx;
     })();
 
+    /* Catch-up wave 1 (ROADMAP-CATCH-UP.md): each of these failed before it. */
+    (function () {
+      const saved = JSON.parse(JSON.stringify(S.data));
+      const tx = (date, category, description, amount, id) =>
+        ({ id: id || S.uid(), date, category, description, amount, who: 'Shared', account: '', notes: '' });
+      const now = new Date();
+      t('today is the device\'s own day, not UTC\'s', S.localIso(new Date(2026, 10, 30, 23, 30)) === '2026-11-30'
+        && S.thisMonth() === now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0'), S.thisMonth());
+      t('a stored timestamp reads as the local day', S.localDay(new Date(2026, 10, 30, 23, 30).toISOString()) === '2026-11-30');
+      t('fmt$ never prints a negative zero', S.fmt$(0.3 - 0.1 - 0.2) === '$0.00', S.fmt$(0.3 - 0.1 - 0.2));
+      t('isoFromUs refuses a day the calendar lacks', S.isoFromUs('13/09/2026') === null && S.isoFromUs('2/30/2026') === null && S.isoFromUs('2/28/2026') === '2026-02-28');
+
+      const line = S.data.budget.find(b => b.type === 'Discretionary');
+      line.rolloverEnabled = true; S.data.rolloverBalances = {}; S.data.closes = {};
+      const first = S.closeMonth('2026-03'), carry = S.data.rolloverBalances[line.id];
+      const again = S.closeMonth('2026-03');
+      t('closing a month twice carries its leftover once', first === true && again === false && S.data.rolloverBalances[line.id] === carry,
+        JSON.stringify([first, again, carry, S.data.rolloverBalances[line.id]]));
+
+      S.data.transactions = [tx('2026-03-04', 'Shopping', 'ZZBIGBOX', 100, 'split-test')];
+      S.applySplit('split-test', [{ category: 'Groceries', amount: 60 }, { category: 'Shopping', amount: 40 }]);
+      const by = S.spendByCategory('2026-03');
+      t('a split charge counts in each of its categories', near(by.Groceries, 60) && near(by.Shopping, 40), JSON.stringify(by));
+      const budgetWas = S.data.budget;
+      const bl = (id, type, category, monthly, name) => ({ id, name, section: 'Shared', category, type, monthly, notes: '', flexGroup: null });
+      S.data.budget = [bl('g', 'Discretionary', 'Groceries', 500, 'Food'), bl('s', 'Discretionary', 'Shopping', 200, 'Stuff'), bl('p', 'Fixed', 'Pets', 40, 'Pet Insurance')];
+      let st = S.budgetLineStatus('2026-03');
+      t('a split charge counts on each budget line, whole in total', near(st.g.spent, 60) && near(st.s.spent, 40), JSON.stringify(st));
+      S.applySplit('split-test', [{ category: 'Groceries', amount: 60 }, { category: 'Pets', amount: 40 }]);
+      t('a split part never marks a fixed bill paid by its amount', S.budgetLineStatus('2026-03').p.posted === false);
+      S.data.transactions = [tx('2026-03-04', 'Pets', 'PET INSURANCE CO', 40, 'whole')];
+      S.applySplit('whole', [{ category: 'Pets', amount: 30 }, { category: 'Other', amount: 10 }]);
+      t('a fixed bill split into parts is still paid', S.budgetLineStatus('2026-03').p.posted === true);
+      S.data.transactions = [tx('2026-03-04', 'Pets', 'PET INSURANCE REFUND', -40)];
+      t('a refund never marks a fixed bill paid', S.budgetLineStatus('2026-03').p.posted === false);
+      S.data.budget = budgetWas;
+
+      const evil = '=HYPERLINK("http://x","y")';
+      S.data.transactions = [tx('2026-03-04', 'Other', evil, -12.5)];
+      const out = S.exportCSV(), back = S.parseCSV(out)[1];
+      t('CSV text can\'t run as a formula, and reads back as written', out.includes("'=HYPERLINK") && back[2] === evil && back[3] === '-12.50', JSON.stringify(back));
+
+      const r = (description, amount) => ({ description, amount });
+      t('import: a payment row says which sign is money in',
+        S.spendingIsNegative([r('CAFE', -25), r('Payment Thank You', 500), r('BIGBOX', 20)]) === true
+        && S.spendingIsNegative([r('CAFE', 25), r('PAYMENT - THANK YOU', -500), r('BIGBOX', -20)]) === false);
+      t('import: with no payment, the sign most rows carry is spending',
+        S.spendingIsNegative([r('A', 12), r('B', 40), r('C', -5)]) === false && S.spendingIsNegative([r('A', -12), r('B', -4), r('C', 5)]) === true);
+      t('import: a payment or deposit is not a refund', ['AUTOPAY PAYMENT', 'PAYROLL ACME', 'INTEREST PAID'].every(x => S.handMoneyIn(x) === 'not-spending')
+        && S.handMoneyIn('BIGBOX 0012') === 'refund');
+      t('import: (20.00), 20.00- and 20.00 CR are money the other way',
+        ['(20.00)', '20.00-', '$20.00 CR', '-20.00'].every(x => S.statementAmount(x) === -20) && S.statementAmount('$1,020.50') === 1020.5);
+      t('import: a date with no year is never far ahead of today',
+        S.yearlessDate(12, 28, '2027-01-10') === '2026-12-28' && S.yearlessDate(1, 9, '2027-01-10') === '2027-01-09' && S.yearlessDate(13, 9, '2027-01-10') === '');
+
+      const old = JSON.parse(JSON.stringify(saved)); old.version = 15; delete old.invest.rothMonthly;
+      S.replace(old);
+      t('data saved at version 15 gets the version 16 upgrade', S.data.version === 16 && !!S.data.invest.rothMonthly, String(S.data.version));
+      const newer = JSON.parse(JSON.stringify(saved)); newer.version = 99;
+      let msg = ''; try { S.replace(newer); } catch (e) { msg = e.message; }
+      t('a backup from a newer app is refused and nothing changes', /newer version/.test(msg) && S.data.version === 16, msg);
+
+      const copy = () => JSON.parse(JSON.stringify(saved));
+      const disk = () => localStorage.getItem('householdFinance.v1');
+      const why = edit => { const b = copy(); edit(b); return S.checkBackup(b); };
+      const diskWas = disk();
+      t('a good backup passes its trial run', S.checkBackup(copy()) === null, String(S.checkBackup(copy())));
+      t('a damaged backup is refused, naming what is damaged',
+        /^transaction 2 of/.test(why(b => { b.transactions[1] = null; })) && /^account 1 of/.test(why(b => { b.accounts[0] = 7; }))
+        && /goals are damaged|isn't a/.test(why(b => { b.goals = {}; })) && why(b => { b.house = null; b.incomes = null; }) === 'part of it is damaged');
+      t('trying a backup writes nothing to the device', disk() === diskWas);
+      const small = copy(); small.transactions = small.transactions.slice(0, 1);
+      const had = S.data.transactions.length;
+      S.restoreBackup(small);
+      const kept = S.preRestoreCopy();
+      t('a restore keeps what it replaced', S.data.transactions.length === 1 && kept && kept.transactions === had && kept.why === 'restore');
+      let threw = false; try { S.restoreBackup({ transactions: [null], budget: [], goals: [] }); } catch (e) { threw = true; }
+      t('a refused restore leaves the earlier kept copy alone', threw && S.preRestoreCopy().transactions === had && S.data.transactions.length === 1);
+      S.undoRestore();
+      t('Undo puts it back and uses up the copy', S.data.transactions.length === had && S.preRestoreCopy() === null);
+      S.startFreshKeepingCopy();
+      t('a fresh start can be undone too', S.data.transactions.length === 0 && S.preRestoreCopy().why === 'fresh');
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (k, v) {
+        if (k === 'householdFinance.v1' && localStorage.getItem('householdFinance.v1.prerestore')) throw new DOMException('full', 'QuotaExceededError');
+        return setItem.call(this, k, v);
+      };
+      S.data.members[0] = 'Still saved'; S.save();
+      Storage.prototype.setItem = setItem;
+      t('a full device drops the kept copy before it drops a save', JSON.parse(disk()).members[0] === 'Still saved' && S.preRestoreCopy() === null);
+      t('a CSV that starts with a byte-order mark reads its first column', S.parseCSV('\uFEFFDate,Amount\n')[0][0] === 'Date');
+
+      S.replace(copy());
+
+      const held = S.data.goals[0], other = JSON.parse(JSON.stringify(S.data));
+      other.goals[0].name = 'Renamed in the other tab';
+      window.dispatchEvent(new StorageEvent('storage', { key: 'householdFinance.v1', newValue: JSON.stringify(other), storageArea: localStorage }));
+      t('another tab\'s save is adopted, into the same records', S.data.goals[0].name === 'Renamed in the other tab' && S.data.goals[0] === held, S.data.goals[0].name);
+      const roth = S.data.goals.find(g => g.rothPerson);
+      if (roth) {
+        S.data.invest.roth[roth.rothPerson] = 1234;
+        t('a Roth goal still follows Investments after another tab\'s save', roth.saved === 1234, String(roth.saved));
+      }
+      S.replace(saved);
+    })();
+
     // Note: Cross-Household-'s harness also checks integrityCheck() (seed
     // passes, bad rows get caught) — that function doesn't exist in this
     // repo yet (a separate, older hardening gap, not part of this port), so
@@ -655,6 +772,8 @@
       document.getElementById('summary').innerHTML = '<span class="fail">Test run crashed: ' + e.message + '</span>';
     } finally {
       // ALWAYS restore the user's real data, even if a test throws
+      if (window.__realCopy) localStorage.setItem('householdFinance.v1.prerestore', window.__realCopy);
+      else localStorage.removeItem('householdFinance.v1.prerestore');
       if (window.__realData) localStorage.setItem('householdFinance.v1', window.__realData);
       else localStorage.removeItem('householdFinance.v1');
     }

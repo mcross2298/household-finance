@@ -20,13 +20,16 @@
     const months = S.monthsWithData().slice().reverse();
     let list = [...S.data.transactions].sort((a, b) => b.date < a.date ? -1 : 1);
     if (filters.month !== 'all') list = list.filter(t => t.date.startsWith(filters.month));
-    if (filters.category !== 'all') list = list.filter(t => t.category === filters.category);
+    if (filters.category !== 'all') list = list.filter(t => S.spendPieces(t).some(p => p.category === filters.category));
     if (filters.who !== 'all') list = list.filter(t => t.who === filters.who);
     if (filters.q) {
       const q = filters.q.toLowerCase();
       list = list.filter(t => (t.description + ' ' + t.account + ' ' + t.notes).toLowerCase().includes(q));
     }
-    const total = list.reduce((s, t) => s + (+t.amount || 0), 0);
+    // Under a category filter a split charge counts only its part in it, so the
+    // total matches the category figure this list was opened from.
+    const total = list.flatMap(S.spendPieces).filter(p => filters.category === 'all' || p.category === filters.category)
+      .reduce((s, p) => s + (+p.amount || 0), 0);
 
     root.innerHTML = `
       <div class="page">
@@ -121,7 +124,7 @@
 
   function editModal(t) {
     const isNew = !t;
-    const v = t || { date: new Date().toISOString().slice(0, 10), category: 'Groceries', description: '', amount: '', who: 'Shared', account: '', notes: '' };
+    const v = t || { date: Store.localIso(), category: 'Groceries', description: '', amount: '', who: 'Shared', account: '', notes: '' };
     const recents = isNew ? recentMerchants(6) : [];
     const splitActive = !isNew && !!(t.splits && t.splits.length);
     const m = App.modal(isNew ? 'Add Transaction' : 'Edit Transaction', `
@@ -247,10 +250,10 @@
       g('#tx-amount').focus();
     }));
     g('#tx-save').addEventListener('click', () => {
-      const amount = parseFloat(g('#tx-amount').value);
       const date = g('#tx-date').value;
       if (!date) return App.toast('Pick a date', 'warn');
-      if (isNaN(amount)) return App.toast('Enter an amount', 'warn');
+      const amount = App.readAmount(g('#tx-amount'), 'Amount', { min: -Infinity });
+      if (amount === undefined) return;
       let splitParts = null;
       const splitPanel = !isNew && g('#tx-split-panel');
       if (splitPanel && !splitPanel.hidden) {

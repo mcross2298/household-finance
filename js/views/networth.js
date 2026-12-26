@@ -169,9 +169,12 @@
       <div class="btn-row"><button class="btn gold" id="snap-save">Save snapshot</button></div>`);
     m.el.querySelector('#snap-save').addEventListener('click', () => {
       const balances = {};
-      m.el.querySelectorAll('[data-snap]').forEach(inp => {
-        if (inp.value !== '') balances[inp.dataset.snap] = Math.max(0, parseFloat(inp.value) || 0);
-      });
+      for (const inp of m.el.querySelectorAll('[data-snap]')) {
+        const a = S.data.accounts.find(x => x.id === inp.dataset.snap);
+        const v = App.readAmount(inp, a ? a.name : 'Balance', { blank: null });
+        if (v === undefined) return;
+        if (v !== null) balances[inp.dataset.snap] = v;
+      }
       if (!Object.keys(balances).length) return App.toast('Enter at least one balance', 'warn');
       const commit = () => {
         S.saveSnapshot(month, balances);
@@ -237,11 +240,14 @@
     g('#ac-save').addEventListener('click', () => {
       const name = g('#ac-name').value.trim();
       if (!name) return App.toast('Name the account', 'warn');
+      const payment = kind === 'debt' ? App.readAmount(g('#ac-payment'), 'Monthly payment', isNew ? { blank: 0 } : {}) : 0;
+      if (payment === undefined) return;
+      const rate = kind === 'debt' ? App.readAmount(g('#ac-rate'), 'APR', { blank: null }) : 0;
+      if (rate === undefined) return;
       const next = {
         id: isNew ? Store.uid() : a.id, name, kind,
         type: g('#ac-type').value, owner: g('#ac-owner').value,
-        payment: kind === 'debt' ? Math.max(0, parseFloat(g('#ac-payment').value) || 0) : 0,
-        rate: kind === 'debt' ? (g('#ac-rate').value === '' ? null : Math.max(0, parseFloat(g('#ac-rate').value) || 0)) : 0
+        payment, rate
       };
       if (isNew) Store.data.accounts.push(next); else Object.assign(a, next);
       Store.save(); m.close(); App.render(); App.toast('Saved');

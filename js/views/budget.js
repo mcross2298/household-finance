@@ -130,8 +130,9 @@
       inp.addEventListener('change', e => {
         const n = S.members()[+inp.dataset.incIdx];
         if (n == null) return;
-        S.data.incomes[n] = Math.max(0, parseFloat(e.target.value) || 0);
-        S.save(); App.render();
+        const v = App.readAmount(e.target, n + '’s take-home');
+        if (v !== undefined) { S.data.incomes[n] = v; S.save(); }
+        App.render();
       }));
     root.querySelectorAll('select[data-pc-freq-idx]').forEach(sel =>
       sel.addEventListener('change', e => {
@@ -182,9 +183,10 @@
       pool.querySelector('.flex-move-btn').addEventListener('click', () => {
         const fromId = pool.querySelector('.flex-from').value;
         const toId = pool.querySelector('.flex-to').value;
-        const amt = parseFloat(pool.querySelector('.flex-amt').value);
+        const amt = App.readAmount(pool.querySelector('.flex-amt'), 'Amount to move');
+        if (amt === undefined) return;
         if (fromId === toId) return App.toast('Pick two different lines', 'warn');
-        if (isNaN(amt) || amt <= 0) return App.toast('Enter an amount to move', 'warn');
+        if (amt <= 0) return App.toast('Enter an amount to move', 'warn');
         if (!S.moveFlexAmount(fromId, toId, amt)) return App.toast('Not enough left in that line', 'warn');
         App.render();
       });
@@ -226,9 +228,11 @@
     g('#m-save').addEventListener('click', () => {
       const name = g('#m-name').value.trim();
       if (!name) return App.toast('Give the member a name', 'warn');
+      const inc = App.readAmount(g('#m-inc'), 'Take-home', { blank: 0 });
+      if (inc === undefined) return;
       const added = Store.addMember(name);
       if (!added) return App.toast('That name is taken (or reserved)', 'warn');
-      Store.data.incomes[added] = Math.max(0, parseFloat(g('#m-inc').value) || 0);
+      Store.data.incomes[added] = inc;
       Store.save(); m.close(); App.render(); App.toast(`Added ${added}`);
     });
   }
@@ -279,9 +283,9 @@
     refreshFlexList();
     g('#b-save').addEventListener('click', () => {
       const name = g('#b-name').value.trim();
-      const monthly = parseFloat(g('#b-monthly').value);
       if (!name) return App.toast('Name the expense', 'warn');
-      if (isNaN(monthly) || monthly < 0) return App.toast('Enter a monthly amount', 'warn');
+      const monthly = App.readAmount(g('#b-monthly'), 'Monthly amount');
+      if (monthly === undefined) return;
       const type = g('#b-type').value;
       const next = {
         id: isNew ? Store.uid() : b.id, name,

@@ -64,7 +64,8 @@
     if (keepId) { try { caret = [active.selectionStart, active.selectionEnd]; } catch (e) { caret = null; } }
 
     if (window.Motion && resetScroll) Motion.arm();
-    Views[r](view);
+    try { Views[r](view); }
+    catch (err) { console.error('This screen failed to render:', r, err); renderFailure(view, err); }
     if (window.Motion) requestAnimationFrame(() => Motion.runEntrance(view));
 
     if (!resetScroll && keepY) {
@@ -95,6 +96,65 @@
   }
 
   /* ---------- shared UI helpers ---------- */
+  function renderFailure(view, err) {
+    view.innerHTML = `
+      <div class="page">
+        <div class="callout warn" role="alert" id="screen-failed">
+          <p><b>This screen couldn’t open.</b> Your data is still on this device.</p>
+          <p class="help">${esc(String((err && err.message) || err))}</p>
+          <div class="btn-row">
+            <button type="button" class="btn gold sm" id="fail-retry">Try again</button>
+            <button type="button" class="btn ghost sm" id="fail-repair">Repair app</button>
+            <button type="button" class="btn ghost sm" id="fail-backup">Download backup</button>
+          </div>
+        </div>
+      </div>`;
+    view.querySelector('#fail-retry').addEventListener('click', () => render());
+    view.querySelector('#fail-repair').addEventListener('click', () => repair());
+    view.querySelector('#fail-backup').addEventListener('click', downloadBackup);
+  }
+
+  /* Throw away this device's copy of the app's code (the service worker and
+     every cache but a share in flight) and load it fresh. The data in
+     localStorage is untouched. It needs the network: until it reloads there
+     is no offline copy left to open. */
+  async function repair() {
+    if (!navigator.onLine) { toast('Connect to the internet first — Repair downloads the app again', 'warn'); return; }
+    toast('Repairing — the app will reload');
+    try {
+      const regs = navigator.serviceWorker ? await navigator.serviceWorker.getRegistrations() : [];
+      const here = new URL('./', location.href).href;
+      await Promise.all(regs.filter(r => r.scope === here).map(r => r.unregister()));
+    } catch (e) { /* nothing registered */ }
+    try {
+      const keys = await caches.keys();
+      await Promise.all(keys.filter(k => /^household-finance-/.test(k) && !/share-target/.test(k)).map(k => caches.delete(k)));
+    } catch (e) { /* no Cache Storage here */ }
+    location.reload();
+  }
+
+  /* One reader for every money or percent box. A number box hands back ''
+     for text it can't read, so without this a slip saved as 0. Returns
+     undefined after saying what is wrong; `blank` is what an empty box
+     means where empty is allowed. */
+  function readAmount(input, label, opts) {
+    opts = opts || {};
+    const min = opts.min == null ? 0 : opts.min;
+    const n = Number(input.value);
+    let why = '';
+    if ((input.validity && input.validity.badInput) || !isFinite(n)) why = label + ': that isn’t a number';
+    else if (input.value.trim() === '') {
+      if ('blank' in opts) return opts.blank;
+      why = label + ': enter a number';
+    } else if (n < min) why = label + ' can’t be below ' + min;
+    if (!why) return n;
+    toast(why, 'warn');
+    input.focus();
+    return undefined;
+  }
+
+  // A long message stays longer: about 55 ms a letter, 10 seconds at most.
+  const toastTime = msg => Math.max(2600, Math.min(10000, 1400 + String(msg).length * 55));
   function toast(msg, kind) {
     const root = document.getElementById('toast-root');
     const t = document.createElement('div');
@@ -102,7 +162,7 @@
     t.textContent = msg;
     root.appendChild(t);
     requestAnimationFrame(() => t.classList.add('show'));
-    setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 300); }, 2600);
+    setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 300); }, toastTime(msg));
   }
 
   function modal(title, bodyHTML, opts) {
@@ -155,10 +215,16 @@
   /* Shared by the Backup screen's export button and the "export is behind" banner
      nudge shown on other screens after edits/imports. */
   function exportTransactionsCSV() {
-    download('household-finance-transactions-' + new Date().toISOString().slice(0, 10) + '.csv',
-      Store.exportCSV(), 'text/csv');
+    download('household-finance-transactions-' + Store.localIso() + '.csv',
+      '\uFEFF' + Store.exportCSV(), 'text/csv;charset=utf-8');
     Store.markExported();
     toast('CSV exported');
+  }
+
+  function downloadBackup() {
+    download('household-finance-backup-' + Store.localIso() + '.json',
+      JSON.stringify(Store.data, null, 2), 'application/json');
+    toast('Backup downloaded');
   }
 
   function exportBanner() {
@@ -410,9 +476,41 @@
   const INSTALL_SNOOZE_DAYS = 14;
   const isStandalone = () =>
     window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  /* A new version takes over in the background, but the open page keeps
+     running the old code until it reloads, and an installed app can stay
+     open for weeks. Not shown on the very first install. */
+  const hadController = !!(navigator.serviceWorker && navigator.serviceWorker.controller);
+  let updateReady = false;
+  function showUpdateBanner() {
+    const root = document.getElementById('install-banner-root');
+    if (!root) return;
+    updateReady = true;
+    root.innerHTML = `
+      <div class="install-banner-inner">
+        <div class="callout install-banner" role="status">
+          <span>A new version of Household Finance is ready.</span>
+          <div class="btn-row" style="margin:0">
+            <button class="btn gold sm" id="update-go">Reload</button>
+          </div>
+        </div>
+      </div>`;
+    root.querySelector('#update-go').addEventListener('click', e => {
+      e.currentTarget.disabled = true;
+      e.currentTarget.textContent = 'Updating…';
+      location.reload();
+    });
+  }
+  function watchForUpdates(reg) {
+    if (!reg) return;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') reg.update().catch(() => { /* offline: try next time */ });
+    });
+  }
+  if (hadController) navigator.serviceWorker.addEventListener('controllerchange', showUpdateBanner);
+
   function showInstallBanner() {
     const root = document.getElementById('install-banner-root');
-    if (!root || !deferredInstallPrompt || isStandalone()) return;
+    if (!root || !deferredInstallPrompt || updateReady || isStandalone()) return;
     let dismissedAt = 0;
     try { dismissedAt = +localStorage.getItem(INSTALL_DISMISS_KEY) || 0; } catch (e) { console.warn('Could not read install-banner dismissal state (private mode or storage error).', e); }
     if (dismissedAt && (Date.now() - dismissedAt) / 86400000 < INSTALL_SNOOZE_DAYS) return;
@@ -447,13 +545,13 @@
   window.addEventListener('appinstalled', () => {
     deferredInstallPrompt = null;
     const root = document.getElementById('install-banner-root');
-    if (root) root.innerHTML = '';
+    if (root && !updateReady) root.innerHTML = '';
     toast('Installed — find it on your home screen');
   });
 
   window.App = {
     render, toast, modal, confirmDialog, download, esc, options, routeParams, clearRouteParams, go,
-    exportTransactionsCSV, exportBanner, openSearch, checkReminders, checkInsightNudges
+    exportTransactionsCSV, exportBanner, downloadBackup, repair, readAmount, openSearch, checkReminders, checkInsightNudges
   };
 
   ['search-btn-mobile', 'search-btn-desktop'].forEach(id => {
@@ -499,7 +597,18 @@
     if (window.Views && Views.transactions && Views.transactions.openAdd) Views.transactions.openAdd();
   });
 
-  window.addEventListener('hashchange', () => { if (!(window.Lock && Lock.isLocked())) render(); });
+  /* A route that changes while the lock is up (a tapped reminder), or a save
+     from another tab, waits for the unlock instead of being dropped. */
+  let missedWhileLocked = false;
+  window.addEventListener('hashchange', () => {
+    if (window.Lock && Lock.isLocked()) missedWhileLocked = true;
+    else render();
+  });
+  document.addEventListener('lock:unlocked', () => {
+    if (!missedWhileLocked) return;
+    missedWhileLocked = false;
+    render();
+  });
   // Mobile Safari fires `resize` constantly while scrolling (the address bar
   // collapsing/expanding changes viewport height), so a full re-render tied
   // to every resize event made scrolling feel like the page kept restarting.
@@ -518,8 +627,21 @@
       }, 200);
     };
   })());
+  /* Another tab saved and js/store/00-state.js adopted its copy: show it here.
+     A field being typed in is left alone until it loses focus. */
+  document.addEventListener('cf:external', () => {
+    if (window.Lock && Lock.isLocked()) { missedWhileLocked = true; return; }
+    const a = document.activeElement, view = document.getElementById('view');
+    if (a && view.contains(a) && a.matches('input:not([type=checkbox]):not([type=radio]), textarea, select')) {
+      a.addEventListener('blur', () => setTimeout(render, 0), { once: true });
+      return;
+    }
+    render();
+  });
   function boot() {
-    const autoPosted = Store.autoPostDueBills();
+    missedWhileLocked = false;
+    let autoPosted = 0;
+    try { autoPosted = Store.autoPostDueBills(); } catch (e) { console.error('Could not post due bills:', e); }
     render();
     // Registered before checkReminders()/checkInsightNudges() below, not
     // after — those can fire a notification synchronously on this very call,
@@ -532,6 +654,7 @@
       // browser's ordinary HTTP cache mask a new deploy indefinitely, since the
       // update algorithm's byte-comparison fetch would just hit that stale cache.
       navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+        .then(watchForUpdates)
         .catch(() => { /* offline install is best-effort */ });
     }
     checkReminders();

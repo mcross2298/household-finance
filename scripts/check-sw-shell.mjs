@@ -12,11 +12,17 @@
    - every same-origin <script src> / stylesheet / manifest / icon link in
      index.html is precached by sw.js's SHELL array.
    - every SHELL entry (besides the './' shell root) resolves to a real file
-     on disk. */
+     on disk.
+   - with SW_BASE set (a git ref, e.g. origin/main on a pull request): if any
+     precached file changed since that ref, CACHE in sw.js changed too. The
+     fetch handler is cache-first and only drops a cache when CACHE is
+     renamed, so a shell change without a bump never reaches an installed
+     app. */
 import { readFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const errors = [];
@@ -52,6 +58,26 @@ for (const entry of shell) {
   const rel = entry.replace(/^\.\//, '');
   if (!existsSync(resolve(ROOT, rel))) {
     errors.push(`sw.js's SHELL precaches "${entry}" but that file does not exist on disk`);
+  }
+}
+
+const base = process.env.SW_BASE;
+if (base) {
+  const git = args => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' });
+  const changed = new Set(git(['diff', '--name-only', git(['merge-base', base, 'HEAD']).trim()]).split('\n').filter(Boolean));
+  const shellFiles = shell.map(e => (e === './' ? 'index.html' : e.replace(/^\.\//, '')));
+  const touched = shellFiles.filter(f => changed.has(f));
+  const cacheOf = src => (src.match(/const CACHE\s*=\s*'([^']+)'/) || [])[1];
+  let baseSw = '';
+  try { baseSw = git(['show', `${base}:sw.js`]); } catch { /* sw.js new on this branch */ }
+  const num = c => { const m = /v(\d+)$/.exec(c || ''); return m ? +m[1] : null; };
+  const was = cacheOf(baseSw), now = cacheOf(swSrc);
+  const list = `${touched.slice(0, 5).join(', ')}${touched.length > 5 ? ', …' : ''}`;
+  if (touched.length && was === now) {
+    errors.push(`${touched.length} precached file(s) changed since ${base} (${list}) but CACHE in sw.js is still '${now}' — raise it past ${base}'s, or installed apps keep the old copies` +
+      (process.env.GITHUB_EVENT_NAME === 'push' ? '. On main this usually means two PRs took the same number: open a PR that raises it once more' : ''));
+  } else if (touched.length && num(was) != null && num(now) != null && num(now) <= num(was)) {
+    errors.push(`CACHE went from '${was}' on ${base} to '${now}' here: it has to rise, or a phone holding the higher name keeps its old copies`);
   }
 }
 

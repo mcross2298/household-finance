@@ -11,14 +11,14 @@
     const [y, m] = ym.split('-').map(Number);
     return m === 12 ? (y + 1) + '-01' : y + '-' + String(m + 1).padStart(2, '0');
   }
-  const todayIso = () => new Date().toISOString().slice(0, 10);
+  const todayIso = () => localIso();
   function dayDiff(fromIso, toIso) {
     return Math.round((new Date(toIso + 'T00:00:00') - new Date(fromIso + 'T00:00:00')) / 86400000);
   }
   function addDays(iso, n) {
     const d = new Date(iso + 'T00:00:00');
     d.setDate(d.getDate() + n);
-    return d.toISOString().slice(0, 10);
+    return localIso(d);
   }
 
   /* Everything with a date (or that should have one) in a month: Fixed budget
@@ -162,7 +162,7 @@
     for (const i of items) data.reminders.insightLog[i.key] = todayIso();
     // keep the log from growing forever — entries older than 6 months age out
     const cutoff = addMonths(new Date(), -6);
-    const cutoffIso = cutoff.toISOString().slice(0, 10);
+    const cutoffIso = localIso(cutoff);
     for (const k of Object.keys(data.reminders.insightLog)) {
       if (data.reminders.insightLog[k] < cutoffIso) delete data.reminders.insightLog[k];
     }
@@ -197,7 +197,10 @@
       closed: data.closes[ym] || null
     };
   }
+  /* False when the month is already closed: closing again added the month's
+     leftover to each rollover line a second time. */
   function closeMonth(ym) {
+    if (data.closes[ym]) return false;
     const st = budgetLineStatus(ym);
     data.rolloverBalances = data.rolloverBalances || {};
     for (const b of data.budget) {
@@ -208,6 +211,7 @@
     }
     data.closes[ym] = { closedAt: new Date().toISOString() };
     save();
+    return true;
   }
 
   /* Consecutive closed months (most recent first) a Discretionary line stayed
