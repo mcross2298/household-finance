@@ -284,8 +284,9 @@
         date: /date|posted/i, category: /category/i, description: /desc|payee|merchant|name|memo/i,
         amount: /amount|amt|debit|charge/i, who: /^who$/i, account: /account|card/i, notes: /note/i
       };
-      const i = header.findIndex(h => pats[name].test(h));
-      return i;
+      // Some banks list the posting date first. The budget counts the day it was bought.
+      const bought = name === 'date' ? header.findIndex(h => /(trans|purchase).*date/i.test(h)) : -1;
+      return bought >= 0 ? bought : header.findIndex(h => pats[name].test(h));
     };
     const map = {
       date: guess('date'), category: guess('category'), description: guess('description'),

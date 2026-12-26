@@ -38,8 +38,10 @@
      review), so "reset" is the wrong default: scroll resets only when the
      route actually changed, and an explicit opts.resetScroll still wins. */
   let lastRoute = null;
+  let bgRenderTimer = 0;
 
   function render(opts) {
+    clearTimeout(bgRenderTimer);
     const r = route();
     const resetScroll = opts && opts.resetScroll != null ? opts.resetScroll : r !== lastRoute;
     lastRoute = r;
@@ -51,6 +53,7 @@
         (a.dataset.route === 'plan' && ['summary', 'budget', 'calendar', 'goals', 'house', 'invest', 'networth', 'debt', 'forecast'].includes(r));
       a.classList.toggle('active', active);
     });
+    if (!window.Store) { renderFailure(view, new Error('The app didn’t finish loading. Reload to try again.')); return; }
     if (resetScroll) { view.scrollTop = 0; window.scrollTo(0, 0); }
     // Replacing innerHTML empties the document for an instant, and the browser
     // clamps scroll to 0 before the new content is measured. Not resetting
@@ -109,7 +112,7 @@
           </div>
         </div>
       </div>`;
-    view.querySelector('#fail-retry').addEventListener('click', () => render());
+    view.querySelector('#fail-retry').addEventListener('click', () => { if (window.Store) render(); else location.reload(); });
     view.querySelector('#fail-repair').addEventListener('click', () => repair());
     view.querySelector('#fail-backup').addEventListener('click', downloadBackup);
   }
@@ -231,6 +234,12 @@
   }
 
   function downloadBackup() {
+    if (!window.Store) { // the data layer never loaded: hand over what is saved, as it is
+      const raw = localStorage.getItem('householdFinance.v1');
+      if (!raw) return toast('Nothing is saved on this device yet', 'warn');
+      download('household-finance-backup.json', raw, 'application/json');
+      return toast('Backup downloaded');
+    }
     download('household-finance-backup-' + Store.localIso() + '.json',
       JSON.stringify(Store.data, null, 2), 'application/json');
     toast('Backup downloaded');
@@ -561,7 +570,7 @@
 
   window.App = {
     render, toast, modal, confirmDialog, download, esc, options, routeParams, clearRouteParams, go,
-    exportTransactionsCSV, exportBanner, downloadBackup, repair, readAmount, openSearch, checkReminders, checkInsightNudges
+    exportTransactionsCSV, exportBanner, downloadBackup, repair, refresh, readAmount, openSearch, checkReminders, checkInsightNudges
   };
 
   /* Below the desktop width the sidebar is a slide-out menu behind the top
@@ -665,21 +674,99 @@
       }, 200);
     };
   })());
-  /* Another tab saved and js/store/00-state.js adopted its copy: show it here.
-     A field being typed in is left alone until it loses focus. */
-  document.addEventListener('cf:external', () => {
+  /* A redraw nobody asked for waits for the finger to lift and a moment after,
+     and for a field being typed in to lose focus: replacing the screen under a
+     tap swallows it. Any redraw in the meantime shows the same data, so
+     render() cancels this one. */
+  const AFTER_TOUCH_MS = 600;
+  let fingerDown = false, lastTouchAt = 0;
+  document.addEventListener('pointerdown', () => { fingerDown = true; lastTouchAt = Date.now(); }, { capture: true, passive: true });
+  ['pointerup', 'pointercancel'].forEach(ev => document.addEventListener(ev, () => { fingerDown = false; lastTouchAt = Date.now(); }, { capture: true, passive: true }));
+  function busyHands() {
+    const a = document.activeElement, since = Date.now() - lastTouchAt;
+    return since < AFTER_TOUCH_MS || (fingerDown && since < 5000)
+      || !!(a && document.getElementById('view').contains(a) && a.matches('input:not([type=checkbox]):not([type=radio]), textarea, select'));
+  }
+  function backgroundRender() {
+    clearTimeout(bgRenderTimer);
     if (window.Lock && Lock.isLocked()) { missedWhileLocked = true; return; }
-    const a = document.activeElement, view = document.getElementById('view');
-    if (a && view.contains(a) && a.matches('input:not([type=checkbox]):not([type=radio]), textarea, select')) {
-      a.addEventListener('blur', () => setTimeout(render, 0), { once: true });
-      return;
-    }
-    render();
-  });
+    if (!busyHands()) { render(); return; }
+    bgRenderTimer = setTimeout(backgroundRender, 200);
+  }
+  // Another tab saved and js/store/00-state.js adopted its copy: show it here.
+  document.addEventListener('cf:external', backgroundRender);
+
+  /* Pull to refresh: an installed app has no reload button. The data is
+     already on this device, so a refresh redraws the screen for today and asks
+     the host for a newer version, and says so when it couldn't ask. */
+  let refreshing = null;
+  function refresh() {
+    if (refreshing) return refreshing;
+    refreshing = (async () => {
+      let found = false, failed = navigator.onLine === false;
+      if (!failed) {
+        try {
+          const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+          if (reg) { await reg.update(); found = !!(reg.installing || reg.waiting); }
+        } catch (e) { failed = true; }
+      }
+      render({ resetScroll: false });
+      const say = updateReady ? 'A new version is ready. Tap Reload.'
+        : failed ? 'Couldn’t check for a new version. Your data is on this device.'
+        : found ? 'Getting a new version' : 'Up to date';
+      toast(say, failed && !updateReady ? 'warn' : undefined);
+    })().finally(() => { refreshing = null; });
+    return refreshing;
+  }
+  /* Only from the very top of a screen, never under a sheet, the menu, the
+     lock or a text field, and a sideways swipe is left alone. */
+  (function pullToRefresh() {
+    if (!('ontouchstart' in window)) return;
+    const READY = 64, MAX = 96;
+    const ind = document.createElement('div');
+    ind.className = 'ptr';
+    ind.setAttribute('aria-hidden', 'true');
+    ind.innerHTML = '<span class="ptr-ring"></span>';
+    document.body.appendChild(ind);
+    let startY = null, startX = 0, pull = 0, decided = false;
+    const blocked = t => !!document.querySelector('#modal-root .modal, .app.drawer-open') || !t.closest('#view')
+      || (window.Lock && Lock.isLocked()) || !!t.closest('input, textarea, select');
+    const hide = () => { ind.classList.remove('pulling', 'ready', 'spinning'); ind.style.transform = ''; ind.style.opacity = ''; };
+    document.addEventListener('touchstart', e => {
+      if (startY != null) { startY = null; hide(); }
+      if (refreshing || e.touches.length !== 1 || window.scrollY > 0 || blocked(e.target)) return;
+      startY = e.touches[0].clientY; startX = e.touches[0].clientX; pull = 0; decided = false;
+    }, { passive: true });
+    document.addEventListener('touchmove', e => {
+      if (startY == null) return;
+      const dy = e.touches[0].clientY - startY, dx = e.touches[0].clientX - startX;
+      if (!decided && Math.abs(dx) + Math.abs(dy) > 10) {
+        decided = true;
+        if (Math.abs(dx) > Math.abs(dy) || dy < 0) { startY = null; return; }
+      }
+      if (!decided) return;
+      if (window.scrollY > 0) { startY = null; hide(); return; }
+      pull = Math.min(MAX, Math.max(0, dy) * 0.5);
+      ind.classList.add('pulling');
+      ind.classList.toggle('ready', pull >= READY);
+      ind.style.transform = `translate(-50%, ${pull - 56}px) rotate(${pull * 4}deg)`;
+      ind.style.opacity = String(Math.min(1, pull / READY));
+    }, { passive: true });
+    document.addEventListener('touchend', () => {
+      if (startY == null) return;
+      startY = null;
+      if (pull < READY) { hide(); return; }
+      ind.classList.remove('pulling');
+      ind.classList.add('spinning');
+      ind.style.transform = 'translate(-50%, 16px)';
+      refresh().finally(hide);
+    }, { passive: true });
+    document.addEventListener('touchcancel', () => { startY = null; hide(); }, { passive: true });
+  })();
   function boot() {
     missedWhileLocked = false;
     let autoPosted = 0;
-    try { autoPosted = Store.autoPostDueBills(); } catch (e) { console.error('Could not post due bills:', e); }
+    try { if (window.Store) autoPosted = Store.autoPostDueBills(); } catch (e) { console.error('Could not post due bills:', e); }
     render();
     // Registered before checkReminders()/checkInsightNudges() below, not
     // after — those can fire a notification synchronously on this very call,
@@ -695,6 +782,7 @@
         .then(watchForUpdates)
         .catch(() => { /* offline install is best-effort */ });
     }
+    if (!window.Store) return; // render() has said so
     checkReminders();
     checkInsightNudges();
     if (window.Tour) Tour.maybeAutoStart();

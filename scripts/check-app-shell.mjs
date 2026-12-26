@@ -1,5 +1,6 @@
 /* Drives the parts of the app that hold it together rather than its money:
-   the lock, a screen that fails, restore and undo, a new version arriving,
+   the lock, a screen that fails or half loads, pull to refresh, a
+   save from another tab, statement dates, restore and undo, a new version arriving,
    the money boxes, the money screens' own controls, the phone menu, the
    Dashboard's own controls, the edit sheets, export and print. Each needs a
    real browser, so none can live in tests.html.
@@ -148,6 +149,71 @@ await Promise.all([
     await page.evaluate(() => { Views.forecast = window.__real; });
     await page.click('#fail-retry');
     ok('failing screen: Try again opens it', !(await page.$('#screen-failed')) && /forecast/i.test(await page.textContent('#view h1')));
+  }),
+
+  scene('half-loaded app', {}, async page => {
+    await open(page);
+    await page.evaluate(() => Store.save());
+    await page.route('**/js/store/99-export.js', r => r.abort());
+    await page.reload();
+    ok('half-loaded: says to reload', /didn’t finish loading/.test(await page.textContent('#screen-failed')));
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#fail-backup')]);
+    const copy = JSON.parse(await readFile(await dl.path(), 'utf8'));
+    ok('half-loaded: the backup is the saved data', Array.isArray(copy.transactions) && copy.transactions.length > 0);
+    await page.unroute('**/js/store/99-export.js');
+    await page.click('#fail-retry');
+    await page.waitForFunction(() => window.Store && !document.getElementById('screen-failed'));
+    ok('half-loaded: Try again loads it', true);
+  }),
+
+  scene('another tab saves', {}, async (page, ctx) => {
+    await open(page, '#/goals');
+    const other = await ctx.newPage();
+    await open(other, '#/goals');
+    const rename = to => other.evaluate(n => { Store.data.goals[0].name = n; Store.save(); }, to);
+    const shows = t => page.evaluate(n => document.getElementById('view').textContent.includes(n), t);
+    const adopted = t => page.waitForFunction(n => Store.data.goals[0].name === n, t);
+    await page.mouse.move(5, 300); await page.mouse.down();
+    await rename('Renamed Once'); await adopted('Renamed Once');
+    await page.waitForTimeout(800);
+    ok('another tab: the screen holds still under a finger', !(await shows('Renamed Once')));
+    await page.mouse.up();
+    await page.waitForFunction(() => document.getElementById('view').textContent.includes('Renamed Once'));
+    await page.waitForTimeout(700);
+    await rename('Renamed Twice');
+    await page.waitForFunction(() => document.getElementById('view').textContent.includes('Renamed Twice'));
+    ok('another tab: and catches up after', true);
+  }),
+
+  scene('pull to refresh', { hasTouch: true }, async (page, ctx) => {
+    await open(page);
+    const pull = (dx, dy, on) => page.evaluate(([dx, dy, on]) => {
+      const el = document.querySelector(on || '#view h1'), at = (x, y) => [new Touch({ identifier: 1, target: el, clientX: x, clientY: y })];
+      const fire = (type, x, y) => el.dispatchEvent(new TouchEvent(type, { bubbles: true, touches: type === 'touchend' ? [] : at(x, y), changedTouches: at(x, y) }));
+      fire('touchstart', 100, 100);
+      for (let i = 1; i <= 8; i++) fire('touchmove', 100 + dx * i / 8, 100 + dy * i / 8);
+      fire('touchend', 100 + dx, 100 + dy);
+    }, [dx, dy, on]);
+    const said = () => page.textContent('#toast-root');
+    await pull(0, 60); await pull(200, 40); await page.click('#menu-btn'); await pull(0, 180); await page.keyboard.press('Escape');
+    ok('pull: a short pull, a sideways swipe and the menu do nothing', (await said()) === '');
+    await page.evaluate(() => { document.querySelector('#view h1').textContent = 'stale'; });
+    await pull(0, 180);
+    await page.waitForSelector('.toast');
+    ok('pull: redraws the screen', /Up to date/.test(await said()) && !/stale/.test(await page.textContent('#view h1')), await said());
+    await ctx.setOffline(true);
+    await page.evaluate(() => { document.getElementById('toast-root').innerHTML = ''; });
+    await pull(0, 180);
+    await page.waitForSelector('.toast');
+    ok('pull: offline, it never says up to date', /Couldn’t check/.test(await said()), await said());
+  }),
+
+  scene('statement dates', {}, async page => {
+    await open(page, '#/import');
+    await page.setInputFiles('input[type=file]', { name: 's.csv', mimeType: 'text/csv',
+      buffer: Buffer.from('Posted Date,Transaction Date,Description,Amount\n11/02/2026,10/31/2026,Corner Shop,12.00\n11/03/2026,11/01/2026,Corner Cafe,8.00\n') });
+    await page.waitForFunction(() => /Corner Shop/.test(document.getElementById('view').innerHTML));
+    ok('statement: a charge is dated the day it was bought', await page.evaluate(() => /2026-10-31/.test(document.getElementById('view').innerHTML) && !/2026-11-02/.test(document.getElementById('view').innerHTML)));
   }),
 
   scene('restore', {}, async page => {
@@ -364,4 +430,4 @@ if (failures.length) {
   for (const f of failures) console.error('  - ' + f);
   process.exit(1);
 }
-console.log(`check-app-shell: OK — ${checks} checks on the lock, failures, restore, updates, money boxes, money screens, menu, Dashboard, edit sheets, export and print.`);
+console.log(`check-app-shell: OK — ${checks} checks on the lock, failures, pull to refresh, tabs, statement dates, restore, updates, money boxes, money screens, menu, Dashboard, edit sheets, export and print.`);
