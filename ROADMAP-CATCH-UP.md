@@ -1,6 +1,6 @@
 # Catching up with Cross-Household-
 
-**Started December 26, 2026 · Status: waves 1 to 3 and the first half of 4 built, the rest open**
+**Started December 26, 2026 · Status: waves 1 to 3, the first half of 4 and the smaller ports built, the rest open**
 
 This repo mirrors the generic parts of the private `Cross-Household-` app. The
 last change that landed in both was the round-ended donut, **November 11, 2026
@@ -120,6 +120,30 @@ Open:
 - The newer flat look, tiles that open their working, and a Settings screen
   with color themes, high contrast and reduced motion.
 - Quick Tour steps that link to their section and resume after a reload.
+
+## The smaller ports (settled)
+
+Twelve small items the private app had listed as owed here, checked one by one.
+
+Built:
+
+- Pull down on any screen to refresh it. It redraws for today and asks for a
+  newer version, and says so when it couldn't ask.
+- A save from another tab waits for the finger to lift before redrawing, so a
+  tap is never swallowed.
+- An app that only half loaded says so, reloads on Try again, and still hands
+  over a backup of what is saved.
+- A CSV that lists the posting date before the purchase date is dated by the
+  purchase, so a month counts what was bought in it.
+- **Mark reviewed** sits on its own line, so it doesn't squeeze what it is about.
+
+Already here: the update banner's guard and its Updating message, and the test
+suite's longer time limit.
+
+Don't apply: bank balances read with new charges, money moved since a balance
+was read, one account's lowest day in the Forecast, the bank row passed to a
+learned rule and sign-in codes all need bank linking or sync. There is no unread
+badge to recount and no link within a screen.
 
 ## Wave 5: larger features
 

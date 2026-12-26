@@ -8,7 +8,7 @@
 
   window.Features = [
     { id: 'home', route: 'home', icon: 'home', title: 'Dashboard',
-      blurb: 'Safe-to-spend, what’s due in the next few days, and the three things that most need you — snooze one for 30 days if it can wait. This month is drawn day by day against last month, and the trend shows 6 months, 12 months, this year or everything.' },
+      blurb: 'Safe-to-spend, what’s due in the next few days, and the three things that most need you — snooze one for 30 days if it can wait. This month is drawn day by day against last month, and the trend shows 6 months, 12 months, this year or everything. On a phone, pull down on any screen to refresh it.' },
     { id: 'summary', route: 'summary', icon: 'compass', title: 'Executive Summary',
       blurb: 'A one-page financial health snapshot, plus everything this app can do. Export downloads the whole page as a PDF, figures and all, so you can hand it to someone without handing over the app.' },
     { id: 'transactions', route: 'transactions', icon: 'list', title: 'Transactions',

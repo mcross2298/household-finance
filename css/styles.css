@@ -488,7 +488,8 @@ a.kpi.kpi-link:hover, a.kpi.kpi-link:focus-visible { background: rgba(255, 255, 
 .insight-action { margin: 0 2px 10px 32px; }
 .insight-item.has-snooze { display: flex; align-items: center; flex-wrap: wrap; gap: 0 8px; }
 .insight-item.has-snooze > .insight-row { flex: 1; min-width: 0; }
-.insight-item.has-snooze > .insight-action { flex: 0 0 auto; }
+.insight-item.has-snooze > .insight-action { flex: 0 0 auto; order: 1; }
+.insight-item.has-snooze:has(> .insight-action) > .insight-row { flex-basis: calc(100% - 56px); }
 .insight-snooze { flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--r-8); }
 .insight-snooze:hover, .insight-snooze:focus-visible { background: var(--bg); color: var(--ink); }
 .needs-more { border-top: 1px solid var(--line); }
@@ -1222,6 +1223,21 @@ svg :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
 }
+
+/* Pull to refresh (js/app.js): a ring that follows the finger down, turns
+   gold once letting go would refresh, and spins while it does. */
+.ptr {
+  position: fixed; top: var(--sat); left: 50%; z-index: 40; pointer-events: none;
+  width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--surface); box-shadow: var(--shadow);
+  opacity: 0; transform: translate(-50%, -56px);
+  transition: transform var(--motion-base) var(--ease-out-quart), opacity var(--motion-base) var(--ease-out-quart);
+}
+.ptr.pulling { transition: none; }
+.ptr-ring { width: 20px; height: 20px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--ink-3); }
+.ptr.ready .ptr-ring, .ptr.spinning .ptr-ring { border-top-color: var(--gold); border-right-color: var(--gold); }
+.ptr.spinning .ptr-ring { animation: ptr-spin var(--motion-hold) linear infinite; }
+@keyframes ptr-spin { to { transform: rotate(360deg); } }
 
 /* keyboard focus is always visible, on every interactive thing */
 :focus-visible { outline: 2.5px solid var(--gold); outline-offset: 2px; border-radius: var(--r-4); }

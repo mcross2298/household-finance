@@ -223,6 +223,8 @@ UI/UX-visible change without checking whether either surface needs a touch.
   (`UI.amountField`), a choice of three or fewer as buttons (`UI.choice`, then
   `UI.wireChoices(m.el)`), and `UI.sheetFoot` last. Add it to `OVERLAYS` in
   `scripts/check-a11y.mjs`.
+- A redraw nobody asked for goes through `backgroundRender()` in `js/app.js`,
+  which waits for the finger to lift; a plain `render()` there swallows a tap.
 - No build tooling — don't introduce one for a small change. If a task seems
   to need bundling/transpiling, that's a sign to reconsider the approach.
 - No comments unless something is genuinely non-obvious (a workaround, a
@@ -262,8 +264,10 @@ UI/UX-visible change without checking whether either surface needs a touch.
   header or category list has drifted from `js/store/00-state.js`'s
   `CSV_HEADER`/`CATEGORIES` — the actual single source of truth for that
   contract; `app-shell` (`scripts/check-app-shell.mjs`), which drives the lock,
-  a failing screen, restore and Undo, a new version arriving, the money
-  boxes, the money screens' own controls, and export and print; and `sw-shell` (`scripts/check-sw-shell.mjs`, roadmap H-I1),
+  a failing or half-loaded screen, pull to refresh, a save from another tab,
+  restore and Undo, a new version arriving, the money boxes, the money
+  screens' own controls, the menu, the Dashboard, the edit sheets, and export
+  and print; and `sw-shell` (`scripts/check-sw-shell.mjs`, roadmap H-I1),
   which fails if `sw.js`'s `SHELL` precache list omits a script
   `index.html` actually loads, names one that no longer exists on disk, or, on
   a pull request, changes a precached file without raising `CACHE`.
